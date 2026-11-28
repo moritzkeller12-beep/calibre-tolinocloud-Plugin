@@ -186,6 +186,21 @@ class ExternalChangeTests(PreferencesCase):
         self.assertTrue(config.save_refresh_token("A", "tok-B"))
         self.assertEqual("tok-B", config.account_summary("A")["refresh_token"])
 
+    def test_a_locked_settings_file_reports_failure_instead_of_raising(self):
+        """Windows: der atomare Ersatz scheitert an einer gesperrten Datei.
+
+        Unter POSIX ersetzt ein ``rename`` auch eine schreibgeschuetzte Datei,
+        unter Windows nicht. Der Commit meldet dann ``False``; ein
+        ``PermissionError`` darf nicht aus den Speicherfunktionen entkommen.
+        """
+        config.save_account("A", {"refresh_token": "tok-A"})
+        locked = patch.object(config.PREFERENCES, "commit",
+                              side_effect=PermissionError("gesperrt"))
+        with locked:
+            self.assertFalse(config.save_refresh_token("A", "tok-B"))
+            self.assertFalse(config.set_active_account("A"))
+        self.assertEqual("tok-A", config.account_summary("A")["refresh_token"])
+
     def test_the_windows_lock_retries_contention(self):
         """msvcrt.LK_LOCK bricht nach zehn Sekunden ab; der Lock muss warten."""
         fake = type("FakeMsvcrt", (), {

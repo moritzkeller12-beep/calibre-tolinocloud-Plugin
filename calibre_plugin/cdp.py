@@ -303,13 +303,19 @@ def _stop_launched_process(process, timeout=2, port=None):
         if group and not hard:
             # Nach SIGTERM bekommt die Gruppe kurz Zeit, selbst zu enden.
             _wait_until_settled(lambda: _group_alive(group), timeout)
-    if port:
-        # Nach SIGKILL braucht der Port einen Moment, bis er geschlossen ist.
-        _wait_until_settled(lambda: _endpoint_answers(port, 0.2), 0.3)
-    if group:
-        # Das Browserkind einer beendeten Gruppe wird kurz zum Zombie.
-        _wait_until_settled(lambda: _group_alive(group), 0.3)
+    # Nach SIGKILL braucht der Port einen Moment, bis er geschlossen ist; das
+    # Browserkind einer beendeten Gruppe wird kurz zum Zombie. Eine Frist fuer
+    # beides, weil `leftover` ohnehin alle drei Bedingungen prueft.
+    _wait_until_settled(leftover, 0.6)
     return not leftover()
+
+
+def _extend_unique(target, source):
+    """Tokenlisten zusammenfuehren, ohne Dubletten."""
+    for bucket in ("refresh", "hardware"):
+        for value in source.get(bucket) or ():
+            if value not in target[bucket]:
+                target[bucket].append(value)
 
 
 def read_idb_tokens(target, db_names, timeout=10):
@@ -339,10 +345,7 @@ def read_idb_tokens(target, db_names, timeout=10):
                 continue
             if not isinstance(parsed, dict):
                 continue
-            for bucket in ("refresh", "hardware"):
-                for value in parsed.get(bucket) or ():
-                    if value not in merged[bucket]:
-                        merged[bucket].append(value)
+            _extend_unique(merged, parsed)
     except OSError:
         return merged
     finally:
@@ -360,10 +363,7 @@ def _grab_page_tokens(target, timeout=10):
     idb_names = list(grabbed.get("idb"))
     if idb_names:
         idb_tokens = read_idb_tokens(target, idb_names, timeout)
-        for bucket in ("refresh", "hardware"):
-            for value in idb_tokens.get(bucket) or []:
-                if value not in grabbed[bucket]:
-                    grabbed[bucket].append(value)
+        _extend_unique(grabbed, idb_tokens)
     return grabbed
 
 

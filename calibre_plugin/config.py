@@ -178,9 +178,18 @@ def _reload():
 
 
 def _commit():
-    """Schreiben abschliessen; die Datei bleibt Eigentum des Nutzers."""
-    PREFERENCES.commit()
+    """Schreiben abschliessen; die Datei bleibt Eigentum des Nutzers.
+
+    ``False`` heisst: der Stand liegt nur im Speicher. Unter Windows scheitert
+    der atomare Ersatz an einer schreibgeschuetzten oder von aussen gesperrten
+    Datei; der Aufrufer meldet «nicht speicherbar» statt eines Tracebacks.
+    """
+    try:
+        PREFERENCES.commit()
+    except OSError:
+        return False
     _restrict_permissions(getattr(PREFERENCES, "file_path", None))
+    return True
 
 
 def load_state(raw):
@@ -342,8 +351,7 @@ def _write_account(name, values, *, active=_UNSET, preferred_formats=None,
         # `update` umgeht Calibres committendes `__setitem__`: alle Werte
         # landen in EINEM Schreibvorgang statt halb auf der Platte.
         PREFERENCES.update(changes)
-        _commit()
-        return True
+        return _commit()
 
 
 def save_account(name, values, active=None, preferred_formats=None,
@@ -512,9 +520,10 @@ def set_active_account(name):
             PREFERENCES.get("accounts", None))]
         if name not in names:
             return False
-        PREFERENCES["active_account"] = name
-        _commit()
-        return True
+        # `update` statt `PREFERENCES[...] = ...`: Calibres `__setitem__`
+        # committet sofort und am Datei-Lock vorbei.
+        PREFERENCES.update({"active_account": name})
+        return _commit()
 
 
 def _rotation_stamp(token, now=None):
@@ -634,5 +643,4 @@ def remove_account(name):
             "accounts": [source for _stored, source in remaining],
             "active_account": (active if active != name else remaining[0][0]),
         })
-        _commit()
-        return True
+        return _commit()
