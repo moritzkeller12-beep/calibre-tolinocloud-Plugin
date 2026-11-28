@@ -7,12 +7,28 @@ on:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    name: tests (${{ matrix.os }}, ${{ matrix.python-version }})
     strategy:
       fail-fast: false
       matrix:
+        # Windows laeuft mit: Registry-Suche, msvcrt-Sperre und das
+        # Aufraeumen des Profils verhalten sich dort anders als unter Linux.
+        # Diese Pfade haengen nicht an einer Python-Version; Windows deckt
+        # deshalb nur die Enden der Spanne ab. Versionsunterschiede selbst
+        # prueft Linux auf allen vier Versionen.
+        os: [ubuntu-latest, windows-latest]
         # 3.10 ist das Minimum: Calibre 6.0 liefert Python 3.10 mit.
         python-version: ["3.10", "3.11", "3.12", "3.14"]
+        exclude:
+          - os: windows-latest
+            python-version: "3.11"
+          - os: windows-latest
+            python-version: "3.12"
+    runs-on: ${{ matrix.os }}
+    # Git Bash auf Windows: dieselbe Shell fuer alle Schritte auf beiden Systemen.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -21,12 +37,13 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install Qt runtime libraries
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes libegl1 libfontconfig1 libfreetype6 libxkbcommon0
 
       - name: Install test-only dependencies
-        run: python3 -m pip install --quiet pycryptodome pyflakes PyQt6
+        run: python -m pip install --quiet pycryptodome pyflakes PyQt6
 
       - name: Unit tests
         env:
@@ -34,19 +51,21 @@ jobs:
           PYTHONWARNINGS: error::ResourceWarning
         # Ab 3.12 nennt --durations die langsamsten Tests im Log.
         run: |
-          if python3 -m unittest --help 2>&1 | grep -q -- --durations; then
-            python3 -m unittest --durations 10 calibre_plugin.test_sync
+          if python -m unittest --help 2>&1 | grep -q -- --durations; then
+            python -m unittest --durations 10 calibre_plugin.test_sync
           else
-            python3 -m unittest calibre_plugin.test_sync
+            python -m unittest calibre_plugin.test_sync
           fi
 
       - name: Lint (unused imports, undefined names)
-        run: python3 -m pyflakes calibre_plugin/ __init__.py build_plugin.py
+        run: python -m pyflakes calibre_plugin/ __init__.py build_plugin.py
 
       - name: Build plugin zip
-        run: python3 build_plugin.py
+        run: python build_plugin.py
 
+      # Das Archiv ist auf allen Systemen byte-gleich; ein Upload genuegt.
       - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         with:
-          name: tolino_cloud_sync-${{ matrix.python-version }}
+          name: tolino_cloud_sync
           path: tolino_cloud_sync.zip
