@@ -109,6 +109,35 @@ def _evaluate_in_target(target, expression, timeout=10, await_promise=False):
     return parsed
 
 
+# ------------------------------------------------------------------ Plattform
+# Nur POSIX kennt Sitzungen und Prozessgruppen. Unter Windows laeuft der
+# Browser in einem eigenen Fenster ohne Konsole und wird als Prozess beendet.
+
+_POSIX = os.name == "posix"
+
+
+def _browser_spawn_options():
+    """Popen-Optionen: eigene Sitzung (POSIX) bzw. eigenes Fenster (Windows)."""
+    if _POSIX:
+        return {"start_new_session": True}
+    return {"creationflags": 0x00000008}
+
+
+def _browser_group(process):
+    """Prozessgruppe des gestarteten Browsers; unter Windows gibt es keine."""
+    return process.pid if _POSIX else None
+
+
+def _kill_browser(process, group, hard):
+    """Den Browser beenden: ganze Gruppe (POSIX) oder nur den Prozess."""
+    if group:
+        os.killpg(group, signal.SIGKILL if hard else signal.SIGTERM)
+    elif hard:
+        process.kill()
+    else:
+        process.terminate()
+
+
 # ---------------------------------------------------------------- Fenster-Flow
 
 def _reader_flags(port, profile):
@@ -125,6 +154,11 @@ def _reader_flags(port, profile):
 # Sekunden, die ein einzelner Kandidat bekommt; ein laufender Browser
 # meldet seinen DevTools-Port schon nach der ersten Abfrage.
 _START_TIMEOUT = 12
+# Der gestartete Prozess ist nicht immer der Browser: unter Windows endet
+# der Starter nach gemessen 0,15 s, waehrend der DevTools-Port erst nach rund
+# 0,5 s antwortet; ein Flatpak-/Snap-Wrapper endet ebenso vor seinem Kind.
+# Erst nach dieser Frist beweist sein Ende, dass kein Port mehr kommt.
+_STARTER_GRACE = 2.0
 # Ein Titel fuer alle Startfehler: die Details stehen in `detail`.
 _BROWSER_NOT_POSSIBLE = "Browser-Anmeldung nicht möglich"
 # Loopback-Endpunkt dieses Prozesses; nur der DevTools-Port variiert.
@@ -134,17 +168,23 @@ _VERSION_URL = "http://127.0.0.1:%d/json/version"
 def _wait_for_debug_port(port, timeout, process):
     """Warte auf den DevTools-Port dieses Prozesses.
 
-    Ein bereits beendeter Kandidat (etwa ein defektes snap-Paket) bricht
-    sofort ab, statt den naechsten Kandidaten um die volle Wartezeit zu
-    verzoegern.
+    Ein beendeter Kandidat (etwa ein defektes snap-Paket) bricht ab, statt
+    den naechsten um die volle Wartezeit zu verzoegern -- aber erst nach
+    ``_STARTER_GRACE``, weil der gestartete Prozess nur der Starter des
+    Browsers sein kann.
     """
     deadline = time.monotonic() + timeout
+    exited_at = None
     while time.monotonic() < deadline:
         if _http_get_json(_VERSION_URL % port, 2):
             return True
         if process.poll() is not None:
-            return False
-        time.sleep(0.5)
+            exited_at = exited_at or time.monotonic()
+            if time.monotonic() - exited_at >= _STARTER_GRACE:
+                return False
+            time.sleep(0.1)
+        else:
+            time.sleep(0.5)
     return False
 
 
@@ -178,10 +218,7 @@ def launch_reader_window():
             process = subprocess.Popen(
                 list(argv) + _reader_flags(port, profile),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                # Eigene Prozessgruppe: ein Flatpak-Wrapper gibt sein
-                # Browserkind sonst nicht mehr her, das Fenster bliebe offen.
-                **({"start_new_session": True} if os.name == "posix"
-                   else {"creationflags": 0x00000008}))
+                **_browser_spawn_options())
         except OSError as exc:
             shutil.rmtree(profile, ignore_errors=True)
             failures.append("%s: %s" % (argv[0], exc))
@@ -241,8 +278,7 @@ def _stop_launched_process(process, timeout=2, port=None):
     wenn der Wrapper schon fertig ist. Sonst bliebe ein Browserkind (oder
     der Port fuer den naechsten Kandidaten) am Leben.
     """
-    # start_new_session: die Wrapper-PID ist zugleich die Gruppen-ID.
-    group = process.pid if os.name == "posix" else None
+    group = _browser_group(process)
     port = int(port or 0)
 
     def leftover():
@@ -256,12 +292,7 @@ def _stop_launched_process(process, timeout=2, port=None):
         if not leftover():
             return True
         try:
-            if group:
-                os.killpg(group, signal.SIGKILL if hard else signal.SIGTERM)
-            elif hard:
-                process.kill()
-            else:
-                process.terminate()
+            _kill_browser(process, group, hard)
         except OSError:
             pass
         if process.poll() is None:
@@ -425,6 +456,23 @@ def _send_browser_close(port, path, timeout=2):
         return False
 
 
+def _remove_profile(path, timeout=3):
+    """Temporaeres Browserprofil entfernen; True, sobald es weg ist.
+
+    Unter Windows geben die Browserkindprozesse ihre Cache-Dateien erst kurz
+    nach dem Ende des Browsers frei (WinError 32). Ein einzelner Versuch
+    scheitert dann und liess den Ordner bisher liegen.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        shutil.rmtree(path, ignore_errors=True)
+        if not os.path.exists(path):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
+
+
 def _endpoint_answers(port, timeout=0.5):
     """True while the selected loopback DevTools port answers."""
     port = int(port or 0)
@@ -448,9 +496,11 @@ def _shutdown(record, timeout=2):
         # A wrapper may have exited before its browser child; never delete
         # a profile while DevTools can still be using it.
         return False
-    shutil.rmtree(record["profile"], ignore_errors=True)
-    if os.path.exists(record["profile"]):
-        return False
+    if not _remove_profile(record["profile"]):
+        # Der Browser ist weg: ein von Windows noch gesperrter Temp-Ordner
+        # darf die naechste Anmeldung nicht blockieren.
+        log_info("Temporäres Browserprofil blieb liegen: %s"
+                 % record["profile"])
     if _LAUNCHED["process"] is process:
         _LAUNCHED.update(_NO_OWNER)
     return True

@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -19,6 +20,9 @@ from ..errors import TolinoAuthError
 
 PID = 4194304  # liegt ueber pid_max: keine echte Prozessgruppe
 REAL_MKDTEMP = tempfile.mkdtemp
+# Prozessgruppen (killpg) gibt es nur unter POSIX.
+POSIX_ONLY = unittest.skipUnless(os.name == "posix",
+                                 "Prozessgruppen gibt es nur unter POSIX")
 
 
 class FakeProcess:
@@ -105,6 +109,10 @@ class StartTests(LaunchCase):
         patches = self.isolate([["/tot"], ["/usr/bin/chromium"]],
                                side_effect=[dead, alive])
         with patches[0], patches[1], patches[2], \
+                patch("calibre_plugin.cdp._endpoint_answers",
+                      return_value=False), \
+                patch("calibre_plugin.cdp.time.monotonic",
+                      side_effect=itertools.count(0, 2).__next__), \
                 patch("calibre_plugin.cdp._http_get_json",
                       side_effect=[None, None, {"ok": 1}]):
             cdp.launch_reader_window()
@@ -140,6 +148,7 @@ class StartTests(LaunchCase):
         self.assertIs(stuck, cdp._LAUNCHED["process"])
         self.assertTrue(os.path.isdir(cdp._LAUNCHED["profile"]))
 
+    @POSIX_ONLY
     def test_a_group_that_outlives_the_wrapper_is_not_reported_as_stopped(self):
         """Ein Browserkind ohne Port lebt weiter -- Erfolg erst nach seinem Ende."""
         # Der Wrapper ist schon fertig; nur die Gruppe haelt den Lauf auf.
@@ -160,6 +169,7 @@ class StartTests(LaunchCase):
         self.assertEqual([(wrapper.pid, signal.SIGTERM),
                           (wrapper.pid, signal.SIGKILL)], signals)
 
+    @POSIX_ONLY
     def test_a_wrapper_that_exits_without_its_browser_stops_the_start(self):
         """Ein beendeter Flatpak-Wrapper sagt nichts ueber Chromium.
 
@@ -191,6 +201,26 @@ class StartTests(LaunchCase):
         self.assertTrue(os.path.isdir(cdp._LAUNCHED["profile"]))
 
 
+class StarterExitTests(LaunchCase):
+    """Ein beendeter Starter beweist nicht, dass kein Port mehr kommt.
+
+    Edge/Chrome geben an einen eigenen Browserprozess ab; gemessen endet der
+    Starter nach 0,15 s, waehrend der DevTools-Port erst nach rund 0,5 s
+    antwortet. Dasselbe gilt fuer einen Flatpak-/Snap-Wrapper.
+    """
+
+    def test_a_process_that_exits_before_the_port_is_still_adopted(self):
+        starter = FakeProcess(alive=False)
+        patches = self.isolate([["/usr/bin/msedge"]], return_value=starter)
+        with patches[0], patches[1], patches[2], \
+                patch("calibre_plugin.cdp.time.monotonic",
+                      side_effect=itertools.count(0, 0.2).__next__), \
+                patch("calibre_plugin.cdp._http_get_json",
+                      side_effect=[None, None, {"ok": 1}]):
+            cdp.launch_reader_window()
+        self.assertIs(starter, cdp._LAUNCHED["process"])
+
+
 class OwnershipTests(LaunchCase):
     """Nur der selbst gestartete Browser wird angefasst."""
 
@@ -210,6 +240,7 @@ class OwnershipTests(LaunchCase):
             self.assertEqual((5555, "/devtools/browser/own"),
                              cdp._browser_ws_for_record({"port": 5555}))
 
+    @POSIX_ONLY
     def test_closing_removes_only_the_own_profile(self):
         other = self.mkdtemp()
         profile = self.mkdtemp()
@@ -227,6 +258,7 @@ class OwnershipTests(LaunchCase):
         self.assertFalse(os.path.exists(profile))
         self.assertTrue(os.path.isdir(other))
 
+    @POSIX_ONLY
     def test_a_still_answering_endpoint_keeps_profile_and_owner(self):
         """Ein Wrapper kann vor seinem Browserkind enden: Profil nicht loeschen."""
         profile = self.mkdtemp()
@@ -242,10 +274,40 @@ class OwnershipTests(LaunchCase):
         self.assertTrue(os.path.isdir(profile))
         self.assertIs(process, cdp._LAUNCHED["process"])
 
+    def test_a_profile_locked_while_the_browser_shuts_down_is_retried(self):
+        """WinError 32: ein noch offenes Handle blockiert das Loeschen kurz.
+
+        Unter Windows scheitert der erste Versuch dann echt; unter POSIX
+        laesst sich eine offene Datei loeschen, der Test bleibt trotzdem wahr.
+        """
+        profile = self.mkdtemp()
+        handle = open(os.path.join(profile, "journal.baj"), "wb")
+        self.addCleanup(handle.close)
+        threading.Timer(0.5, handle.close).start()
+        self.assertTrue(cdp._remove_profile(profile, timeout=5))
+        self.assertFalse(os.path.exists(profile))
+
+    def test_a_profile_that_cannot_be_removed_does_not_block_a_new_login(self):
+        """Der Browser ist weg; ein Temp-Pfad bleibt -- aber kein Besitzer."""
+        profile = os.path.join(self.mkdtemp(), "profil")
+        with open(profile, "w") as handle:
+            handle.write("x")
+        process = FakeProcess(alive=False)
+        cdp._LAUNCHED.update({"process": process, "port": 5555,
+                              "profile": profile})
+        with patch("calibre_plugin.cdp._http_get_json", return_value=None), \
+                patch("calibre_plugin.cdp._endpoint_answers",
+                      return_value=False):
+            self.assertTrue(cdp.close_grabber_window())
+        self.assertEqual({"process": None, "port": None, "profile": ""},
+                         cdp._LAUNCHED)
+        self.assertTrue(os.path.exists(profile))
+
 
 class GroupStopTests(unittest.TestCase):
     """Das Ende des Wrappers beendet nicht automatisch die Prozessgruppe."""
 
+    @POSIX_ONLY
     def test_a_dead_wrapper_still_gets_the_saved_group_killed(self):
         wrapper = FakeProcess()
         signals, alive = [], {"orphan": False, "group": True}
@@ -269,6 +331,7 @@ class GroupStopTests(unittest.TestCase):
         self.assertEqual([(wrapper.pid, signal.SIGTERM),
                           (wrapper.pid, signal.SIGKILL)], signals)
 
+    @POSIX_ONLY
     def test_an_endpoint_that_keeps_answering_is_not_reported_as_stopped(self):
         wrapper = FakeProcess(exits_on=("terminate",))
         with patch("calibre_plugin.cdp.os.killpg"), \

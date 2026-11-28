@@ -49,13 +49,37 @@ def job(label, old_id=None):
 
 
 def click_cell(table, row, column):
-    """Echten Linksklick der Maus auf eine Zelle der Tabelle schicken."""
-    from PyQt6.QtCore import Qt
-    from PyQt6.QtTest import QTest
+    """Echten Linksklick der Maus auf eine Zelle der Tabelle schicken.
+
+    Calibres PyQt6 bringt kein ``Qt6Test`` mit, deshalb fehlt ``QTest`` dort.
+    Der Ersatz schickt dieselben Druck-/Loslass-Ereignisse direkt an das
+    Viewport; die Tabellen- und Delegate-Pfade sind dieselben.
+    """
+    from PyQt6.QtCore import QEvent, QPointF, Qt
+    from PyQt6.QtWidgets import QApplication
+
     table.scrollToItem(table.item(row, column))
     rect = table.visualRect(table.model().index(row, column))
-    QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton,
-                     pos=rect.center())
+    try:
+        from PyQt6.QtTest import QTest
+    except ImportError:
+        QTest = None
+    if QTest is not None:
+        QTest.mouseClick(table.viewport(), Qt.MouseButton.LeftButton,
+                         pos=rect.center())
+        return
+    from PyQt6.QtGui import QMouseEvent
+
+    local, global_pos = QPointF(rect.center()), QPointF(
+        table.viewport().mapToGlobal(rect.center()))
+    for kind, buttons in ((QEvent.Type.MouseButtonPress,
+                           Qt.MouseButton.LeftButton),
+                          (QEvent.Type.MouseButtonRelease,
+                           Qt.MouseButton.NoButton)):
+        QApplication.sendEvent(table.viewport(), QMouseEvent(
+            kind, local, global_pos, Qt.MouseButton.LeftButton, buttons,
+            Qt.KeyboardModifier.NoModifier))
+        QApplication.processEvents()
 
 
 def select_rows(table, rows):
@@ -117,9 +141,9 @@ class EscapeCloseTests(UiCase):
         keine Sicherung der sichtbaren Einstellungen. Die Schleife prueft
         beides am echten `exec()`, weil das Fenster nur so benutzt wird.
         """
-        from PyQt6.QtCore import Qt, QTimer
-        from PyQt6.QtTest import QTest
-        from PyQt6.QtWidgets import QDialog
+        from PyQt6.QtCore import QEvent, Qt, QTimer
+        from PyQt6.QtGui import QKeyEvent
+        from PyQt6.QtWidgets import QApplication, QDialog
 
         events = []
         base = self.ui.dashboard.SyncDashboard
@@ -139,8 +163,9 @@ class EscapeCloseTests(UiCase):
         dashboard.account_name = "A"
         self.addCleanup(dashboard.deleteLater)
         state = {"timed_out": False}
-        QTimer.singleShot(10, lambda: QTest.keyClick(
-            dashboard, Qt.Key.Key_Escape))
+        QTimer.singleShot(10, lambda: QApplication.sendEvent(
+            dashboard, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape,
+                                 Qt.KeyboardModifier.NoModifier)))
 
         def force_close():
             # Notausstieg, damit ein Fehler den Test nicht haengen laesst.

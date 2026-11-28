@@ -49,10 +49,14 @@ class LinuxCandidateTests(unittest.TestCase):
         self.assertEqual([[EXTRA], ["/usr/bin/chromium"]], found)
 
     def test_flatpak_and_snap_user_directories_add_launchers(self):
+        # Die Pfade des Produktivcodes entstehen mit os.path.join; der Test
+        # baut seine Fixtures genauso, damit er auch unter Windows laeuft.
+        flat = os.path.join("/home/test", ".var", "app")
+        snap = os.path.join("/home/test", "snap", "chromium")
+
         def isdir(path):
-            return (path == "/home/test/.var/app"
-                    or path.startswith("/home/test/.var/app/")
-                    or path.endswith("chromium"))
+            return (path == flat or path.startswith(flat + os.sep)
+                    or path == snap)
 
         with boundaries({"flatpak": "/usr/bin/flatpak", "snap": "/usr/bin/snap"},
                         dirs=isdir):
@@ -171,9 +175,11 @@ class MacTests(unittest.TestCase):
     """System- und Benutzer-Programme, je relativem Pfad einmal."""
 
     def test_system_and_user_applications_are_deduplicated(self):
-        chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-        brave = ("/Users/test/Applications/Brave Browser.app/Contents/MacOS/"
-                 "Brave Browser")
+        # Wie im Produktivcode: Programmordner plus relativer Buendelpfad.
+        chrome = os.path.join("/Applications",
+                              "Google Chrome.app/Contents/MacOS/Google Chrome")
+        brave = os.path.join("/Users/test", "Applications",
+                             "Brave Browser.app/Contents/MacOS/Brave Browser")
 
         def exists(path):
             return path in (chrome, brave)
