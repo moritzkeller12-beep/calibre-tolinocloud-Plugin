@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.1.10
+
+- **Die Browser-Anmeldung startet auch, wenn der Starter vor dem Browser endet.** Unter Windows ist der gestartete Prozess nur ein Starter: er endet nach gemessen 0,15 s, der DevTools-Port antwortet erst nach rund 0,5 s. Das Plugin wartet diese kurze Frist ab, statt den Kandidaten fälschlich als «reagiert nicht» zu verwerfen; unter Linux gilt dasselbe für einen Flatpak-/Snap-Wrapper.
+- **Das Anmeldefenster schliesst auch bei gesperrten Profildateien.** Windows gibt die Cache-Dateien erst kurz nach dem Browserende frei (WinError 32); das Temp-Profil wird jetzt mit Wiederholungen entfernt. Bleibt der Ordner trotzdem gesperrt, gilt das Fenster als geschlossen und die nächste Anmeldung wird nicht mehr mit «Das vorherige Anmeldefenster konnte nicht sicher geschlossen werden» blockiert.
+- **Die Tests laufen auch unter Windows.** POSIX-spezifische Prozessgruppen-Tests werden dort übersprungen, die Linux- und macOS-Fixtures bauen ihre Pfade mit `os.path.join`, und die Qt-Tests nutzen einen Ersatz für `QTest`, wenn Calibres PyQt6 die `Qt6Test`-DLL nicht mitbringt.
+- **Intern:** Die Plattformunterschiede beim Browserstart stehen an einer Stelle (`_POSIX`, `_browser_spawn_options`, `_browser_group`, `_kill_browser`) statt verteilt im Code.
+
 ## 0.1.09
 
 - **Anmeldung bleibt auch bei parallelen Calibre-Instanzen stabil.** Login, Relogin und Token-Erneuerung teilen sich eine Dateisperre; unter Windows wird auch eine längere Sperre abgewartet, statt die Anmeldung abzubrechen.

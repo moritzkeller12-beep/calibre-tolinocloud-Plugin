@@ -2,11 +2,11 @@
 
 Synchronisiert Bücher, Metadaten, Lesestatus und Fortschritt zwischen Calibre und der tolino Cloud.
 
-Aktuelle Version: **0.1.09** (Details im [CHANGELOG](CHANGELOG.md)).
+Aktuelle Version: **0.1.10** (Details im [CHANGELOG](CHANGELOG.md)).
 
 ## Installation
 
-1. [Plugin-ZIP für 0.1.09 herunterladen](https://github.com/moritzkeller12-beep/calibre-tolinocloud-Plugin/raw/0.1.09/tolino_cloud_sync.zip).
+1. [Plugin-ZIP für 0.1.10 herunterladen](https://github.com/moritzkeller12-beep/calibre-tolinocloud-Plugin/raw/0.1.10/tolino_cloud_sync.zip).
 2. In Calibre: **Einstellungen → Plugins → Plugin aus Datei laden** und die ZIP auswählen.
 3. Calibre neu starten.
 
