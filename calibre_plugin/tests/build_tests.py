@@ -7,7 +7,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from build_plugin import (FILES, ICON, MARKER, ROOT, SOURCE, build_plugin,
+from build_plugin import (FILES, ICON, MARKER, ROOT, SOURCE, _lf, build_plugin,
                           strip_source)
 
 
@@ -46,7 +46,9 @@ class PluginArchiveTests(unittest.TestCase):
                         io.StringIO(packaged_text).readline)
                         if token.type == tokenize.COMMENT]
                     self.assertEqual([], comments, name)
-                self.assertEqual((ROOT / "__init__.py").read_bytes(),
+                # Ein Windows-Checkout liefert __init__.py mit CRLF; das
+                # Archiv traegt LF, damit beide Systeme dasselbe Byte-File bauen.
+                self.assertEqual(_lf((ROOT / "__init__.py").read_bytes()),
                                  archive.read("__init__.py"))
                 self.assertTrue(archive.read(ICON).startswith(
                     b"\x89PNG\r\n\x1a\n"),

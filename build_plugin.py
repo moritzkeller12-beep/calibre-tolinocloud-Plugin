@@ -12,10 +12,18 @@ ROOT_FILES = ("__init__.py", "README.md", "CHANGELOG.md")
 FILES = (*ROOT_FILES, *sorted(p.name for p in SOURCE.glob("*.py")
                               if p.name != "test_sync.py"), ICON, MARKER)
 DATE, MODE = (2026, 1, 1, 0, 0, 0), 0o644 << 16
+# Binaere Eintraege bleiben Byte fuer Byte; Texte erhalten LF, damit ein
+# Windows-Checkout (CRLF) dasselbe Archiv ergibt wie ein Linux-Checkout.
+BINARY = frozenset((ICON,))
 # Diese Token verschieben keine Anweisungsgrenze.
 _SKIPPED = frozenset((tokenize.NL, tokenize.COMMENT, tokenize.INDENT,
                       tokenize.DEDENT))
 _BROKEN = (LookupError, SyntaxError, UnicodeDecodeError, tokenize.TokenError)
+
+
+def _lf(data):
+    """Zeilenenden auf LF bringen; CRLF eines Windows-Checkouts weg."""
+    return data.replace(b"\r\n", b"\n")
 
 
 def _next_significant(tokens, index):
@@ -104,6 +112,8 @@ def build_plugin(archive_path=ROOT / "tolino_cloud_sync.zip"):
         for name in FILES:
             path = ROOT / name if name in ROOT_FILES else SOURCE / name
             data = b"" if name == MARKER else path.read_bytes()
+            if name not in BINARY:
+                data = _lf(data)
             # Nur die Module kürzen; __init__.py trägt den Lizenzhinweis.
             if path.parent == SOURCE and path.suffix == ".py":
                 data = strip_source(data)
