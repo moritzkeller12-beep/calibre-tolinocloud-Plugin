@@ -116,18 +116,6 @@ def _evaluate_in_target(target, expression, timeout=10, await_promise=False):
 _POSIX = os.name == "posix"
 
 
-def _browser_spawn_options():
-    """Popen-Optionen: eigene Sitzung (POSIX) bzw. eigenes Fenster (Windows)."""
-    if _POSIX:
-        return {"start_new_session": True}
-    return {"creationflags": 0x00000008}
-
-
-def _browser_group(process):
-    """Prozessgruppe des gestarteten Browsers; unter Windows gibt es keine."""
-    return process.pid if _POSIX else None
-
-
 def _kill_browser(process, group, hard):
     """Den Browser beenden: ganze Gruppe (POSIX) oder nur den Prozess."""
     if group:
@@ -218,7 +206,8 @@ def launch_reader_window():
             process = subprocess.Popen(
                 list(argv) + _reader_flags(port, profile),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                **_browser_spawn_options())
+                **({"start_new_session": True} if _POSIX
+                   else {"creationflags": 0x00000008}))
         except OSError as exc:
             shutil.rmtree(profile, ignore_errors=True)
             failures.append("%s: %s" % (argv[0], exc))
@@ -278,7 +267,7 @@ def _stop_launched_process(process, timeout=2, port=None):
     wenn der Wrapper schon fertig ist. Sonst bliebe ein Browserkind (oder
     der Port fuer den naechsten Kandidaten) am Leben.
     """
-    group = _browser_group(process)
+    group = process.pid if _POSIX else None
     port = int(port or 0)
 
     def leftover():
