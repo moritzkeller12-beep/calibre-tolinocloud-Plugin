@@ -41,7 +41,8 @@ ALLOWED_PLUGIN_TARGETS = frozenset("""
     calibre_plugin.ui_workers.TOKEN_VAULT.login
 """.split())
 
-SKIP_FILES = {"patch_policy_tests.py"}
+# Lokale Live-Tests liegen ausserhalb des Repos und werden nicht geprueft.
+SKIP_FILES = {"patch_policy_tests.py", "live_tests.py", "live_checks.py"}
 
 # Steuerargumente von ``patch.multiple`` sind keine Attribute des Moduls.
 _MULTIPLE_CONTROLS = frozenset(("spec", "create", "spec_set", "autospec",

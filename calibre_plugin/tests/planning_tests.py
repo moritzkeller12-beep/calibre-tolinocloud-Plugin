@@ -422,6 +422,23 @@ class InventoryParsingTests(unittest.TestCase):
                          parse_inventory({"PublicationInventory":
                                           {"edata": []}}))
 
+    def test_a_null_container_beside_a_list_is_empty(self):
+        # Konten ohne gekaufte Buecher liefern ``ebook: null`` neben einer
+        # gefuellten Liste; das ist eine leere Sammlung, kein Defekt.
+        records, problems, ok = parse_inventory({"PublicationInventory": {
+            "edata": [{"deliverableId": "d1", "title": "Gut"}],
+            "ebook": None}})
+        self.assertEqual([], problems)
+        self.assertTrue(ok)
+        self.assertEqual(["d1"], [item["tolino_id"] for item in records])
+
+    def test_a_null_container_without_a_list_is_still_a_problem(self):
+        records, problems, ok = parse_inventory({"PublicationInventory": {
+            "edata": None}})
+        self.assertEqual([], records)
+        self.assertIn("Container edata ist leer", problems)
+        self.assertFalse(ok)
+
     def test_a_missing_or_unknown_container_is_not_an_empty_library(self):
         cases = ({},
                  {"PublicationInventory": {"unbekannt": []}},

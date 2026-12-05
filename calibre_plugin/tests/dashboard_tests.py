@@ -5,6 +5,7 @@ Konto-Zuordnung der Spalten und die Rückmeldung je Ausgang. Worker und
 Dashboard sind echte Objekte bzw. das vorhandene Dashboard-Doppel.
 """
 from contextlib import contextmanager
+import json
 import os
 import types
 import unittest
@@ -231,6 +232,24 @@ class MirrorTests(OrchestrationCase):
         self.ui.sync_results.mirror_account_reading(dashboard, "B")
         self.assertIsNone(
             database.api.values[(TOLINO_PROGRESS_COLUMN, 1)])
+
+    def test_a_stored_id_reaches_the_column_without_a_completed_run(self):
+        # Ein beim Schliessen abgebrochener Lauf hinterlaesst die ID nur im
+        # Konto-State; das naechste Oeffnen zieht die Spalte nach.
+        config.save_account("A", {"refresh_token": "tok-A", "state": {
+            UUID: {"tolino_id": "d1"}}})
+        database = CalibreDatabase({TOLINO_COLUMN: {"datatype": "text"}},
+                                   books=[1])
+        database.api.values[("uuid", 1)] = UUID
+        dashboard = self.dashboard(self.worker(), database)
+        self.assertEqual(1, self.ui.sync_results.mirror_account_reading(
+            dashboard, "A"))
+        self.assertEqual({"A": "d1"},
+                         json.loads(database.api.values[(TOLINO_COLUMN, 1)]))
+        # Ein zweiter Aufruf schreibt nichts: gleicher Stand, keine Zeile.
+        self.assertEqual(0, self.ui.sync_results.mirror_account_reading(
+            dashboard, "A"))
+        self.assertEqual(1, len(database.api.writes))
 
     def test_without_reading_columns_the_library_is_not_scanned(self):
         calls = []

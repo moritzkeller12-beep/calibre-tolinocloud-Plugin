@@ -93,22 +93,37 @@ def write_reading_updates(dashboard, read_updates, progress_updates,
 
 
 def mirror_account_reading(dashboard, account_name=None):
-    """Gespeicherte Lesewerte des angezeigten Kontos in Calibre spiegeln.
+    """Gespeicherte tolino-IDs und Lesewerte des Kontos in Calibre spiegeln.
 
-    Ohne eine der beiden Lesespalten gibt es nichts zu schreiben: die
-    Bibliothek wird dann gar nicht erst gelesen. Das haelt das Oeffnen und
-    den Kontowechsel auch bei grossen Bibliotheken schnell.
+    Der Konto-State ist die einzige Quelle: die ID-Spalte haengt damit nicht
+    an der Lebensdauer des Fensters, ein beim Schliessen abgebrochener Lauf
+    wird beim naechsten Oeffnen nachgezogen. Ohne eine dieser Spalten gibt
+    es nichts zu schreiben: die Bibliothek wird dann gar nicht erst gelesen.
     """
     try:
         columns = column_state(dashboard.gui.current_db)
-        if not (columns["read"] or columns["progress"]):
+        if not (columns["id"] or columns["read"] or columns["progress"]):
             return 0
-        account = account_by_name(
-            account_name or getattr(dashboard, "account_name", "")) or {}
+        name = str(account_name or getattr(dashboard, "account_name", "") or "")
+        account = account_by_name(name) or {}
         state = load_state(account.get("state"))
         book_ids, book_ids_by_key = book_key_index(dashboard)
         if not book_ids:
             return 0
+        database = dashboard.gui.current_db
+        written = 0
+        if columns["id"] and name:
+            id_updates = [
+                (book_ids_by_key[str(key)], entry["tolino_id"])
+                for key, entry in state.items()
+                if isinstance(entry, dict) and entry.get("tolino_id")
+                and str(key) in book_ids_by_key]
+            changed = update_tolino_ids(database, id_updates,
+                                        account_name=name)
+            if changed:
+                written += changed
+                refresh_book_rows(dashboard,
+                                  {book_id for book_id, _ in id_updates})
         # Erst alle Bücher auf unbekannt setzen, dann die Werte des Kontos
         # darüberlegen: kein Wert eines anderen Kontos bleibt stehen.
         read_updates = dict.fromkeys(book_ids)
@@ -125,12 +140,12 @@ def mirror_account_reading(dashboard, account_name=None):
             progress = reading.get("progress")
             if isinstance(progress, dict) and "percent" in progress:
                 progress_updates[book_id] = progress.get("percent")
-        return write_reading_updates(
+        return written + write_reading_updates(
             dashboard, list(read_updates.items()),
             list(progress_updates.items()),
             "Lese-Spalten konnten nicht aktualisiert werden")
     except Exception as exc:
-        log_warning("Lese-Spalten konnten nicht aktualisiert werden: %s"
+        log_warning("Konto-Spalten konnten nicht aktualisiert werden: %s"
                     % sanitize_error(exc))
         return 0
 

@@ -211,9 +211,12 @@ class TokenVault:
         return max(KEEPALIVE_MIN_DELAY, min(default, min(delays)))
 
     def keepalive_refresh(self, only_due=False):
-        """Refresh saved accounts; return only the number of rotations.
+        """Refresh saved accounts; return (rotated, failed).
 
-        Mit ``only_due`` bleiben Konten aus, deren Token noch lange gilt:
+        ``failed`` zaehlt Konten, deren Rotation nicht moeglich war -- ein
+        Aufrufer ohne offenes Calibre (``tools/token_refresh.py``) kann so
+        mit einem Exit-Code melden, dass etwas nicht stimmt. Mit ``only_due``
+        bleiben Konten aus, deren Token noch lange gilt:
         jede Rotation ist ein Einmal-Tausch und soll nur passieren, wenn die
         Laufzeit es verlangt. Ein faelliges Konto wird auch dann getauscht,
         wenn sein Access-Token noch gilt -- sonst liefe der Refresh-Token ab.
@@ -223,14 +226,14 @@ class TokenVault:
             # verbrannt: lieber gar nicht erst einloesen.
             log_warning("Tolino-Keep-alive: Einstellungen sind nicht "
                         "speicherbar; es wird nichts erneuert.")
-            return 0
+            return 0, 1
         try:
             accounts = settings()["accounts"]
         except Exception:
             log_warning("Tolino-Keep-alive: Einstellungen konnten nicht "
                         "gelesen werden.")
-            return 0
-        rotated = 0
+            return 0, 1
+        rotated = failed = 0
         for account in accounts:
             name = str(account.get("name") or "")
             # Dieselbe Normalisierung wie im Login: was danach leer ist,
@@ -249,6 +252,7 @@ class TokenVault:
                 # Ein belegter Lock ist kein Fehler -- nächste Runde.
                 if _lock_busy(exc):
                     continue
+                failed += 1
                 log_warning("Tolino-Keep-alive fehlgeschlagen (%s): %s"
                             % (name, sanitize_error(
                                 exc, account_secrets(name))))
@@ -257,7 +261,7 @@ class TokenVault:
                      % (rotated, "Konto" if rotated == 1 else "Konten"))
         # Kein Token zurueckgeben: der Wert ist ein Geheimnis und wird nur
         # zum Speichern durch den Client-Callback gebraucht.
-        return rotated
+        return rotated, failed
 
 TOKEN_VAULT = TokenVault()
 _KEEPALIVE_THREAD = None

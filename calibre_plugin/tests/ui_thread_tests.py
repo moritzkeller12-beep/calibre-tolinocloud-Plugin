@@ -124,13 +124,13 @@ class AuthWorkerTests(UiCase):
 
     def test_the_token_is_saved_before_completed_is_emitted(self):
         worker, events = self.worker(
-            grab_live_refresh={"return_value": ("neu", "hw", 1)},
+            grab_live_refresh={"return_value": ("neu", "hw", 1, "acc", 99.0)},
             save_credentials={
                 "side_effect": lambda *args: events.append(("saved", args))})
         worker.run()
         # Ein gemeinsamer Recorder belegt die Reihenfolge: erst speichern,
-        # dann melden.
-        self.assertEqual([("saved", ("A", "neu", "hw", 1)),
+        # dann melden. Der Access-Token des Tauschs geht mit.
+        self.assertEqual([("saved", ("A", "neu", "hw", 1, "acc", 99.0)),
                           ("completed", "hw")], events)
 
     def test_a_failed_grab_reports_failed_without_completing(self):
@@ -150,7 +150,8 @@ class AuthWorkerTests(UiCase):
                         {"return_value": False}):
             with self.subTest(failure=failure):
                 worker, events = self.worker(
-                    grab_live_refresh={"return_value": ("neu", "hw", 1)},
+                    grab_live_refresh={
+                        "return_value": ("neu", "hw", 1, "acc", 99.0)},
                     save_credentials=failure)
                 worker.run()
                 self.assertEqual("failed", events[0][0])

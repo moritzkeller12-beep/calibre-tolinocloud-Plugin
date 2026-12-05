@@ -19,6 +19,11 @@
 - **Das Dashboard wird nach dem Schliessen freigegeben.** Der Dialog wird nach `exec()` verworfen, statt als Kind des Hauptfensters bestehen zu bleiben.
 - **Das Formatfeld versteht auch «EPUB PDF» und «EPUB; PDF».** Getrennt wird an Komma, Semikolon und Leerraum.
 - **Löschungen ohne UUID räumen den Zustand nicht mehr auf.** Eine reine tolino-Zeile ohne Buchzuordnung hinterlässt keinen leeren Schlüssel in der Einstellungsdatei.
+- **Ein `null`-Container macht den Vergleich nicht mehr unbrauchbar.** Liefert tolino neben einer gefüllten `edata`-Liste `"ebook": null`, gilt das als leere Liste; erst ohne jede Liste bleibt `null` ein Fehler.
+- **Die tolino-ID-Spalte hängt nicht mehr am Fenster.** Beim Öffnen spiegelt das Plugin auch die gespeicherten IDs aus dem Konto; ein beim Schliessen abgebrochener Lauf wird damit beim nächsten Öffnen nachgezogen, ohne unveränderte Zeilen neu zu schreiben.
+- **Die Browser-Anmeldung tauscht den Token nur noch einmal.** Der Access-Token aus dem Anmelde-Tausch wird mitgespeichert, statt beim nächsten Zugriff sofort erneut zu rotieren.
+- **`tools/token_refresh.py` meldet Fehlschläge.** Das Skript endet mit Exit-Code 1, wenn die Einstellungen nicht speicherbar sind oder Konten abgelehnt wurden, und nennt beide Zahlen.
+- **Intern:** Die gitignorierten Live-Tests werden vom normalen Testlauf nicht mehr geladen.
 - **Intern:** Die Plattformunterschiede bei Browserstart und -beendigung sind an einer Stelle gebündelt statt verteilt im Code; die CI läuft zusätzlich unter Windows (Python 3.10 und 3.14) und lädt das Plugin-Archiv nur einmal statt je Job hoch. Token-Sammlungen führen eine gemeinsame Helferfunktion zusammen, und das Warten auf Reste beim Schliessen ist eine Frist.
 
 ## 0.1.09

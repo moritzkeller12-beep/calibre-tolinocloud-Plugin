@@ -17,8 +17,11 @@ LOGIN_TIMEOUT = 300
 def _exchange_grabbed_token(hardware, grabbed, fresh):
     """Tausche den frischesten Kandidaten; der Shop kommt aus ``iss``.
 
-    Returns (refresh, hardware, partner_id). Ohne erkennbaren Shop wird
-    nichts getauscht -- ein geratener Endpunkt verbrennt den Einmal-Token.
+    Returns (refresh, hardware, partner_id, access_token, expires_at). Der
+    Access-Token gehoert zu genau diesem Tausch und wird mitgespeichert,
+    damit der naechste Zugriff nicht sofort ein zweites Mal rotiert. Ohne
+    erkennbaren Shop wird nichts getauscht -- ein geratener Endpunkt
+    verbrennt den Einmal-Token.
     """
     # Keycloak-Refresh-JWTs tragen "typ": "Refresh"; Access-Tokens sehen
     # gleich aus. Ein Access-Token am Token-Endpunkt zu verbrauchen hilft
@@ -44,7 +47,7 @@ def _exchange_grabbed_token(hardware, grabbed, fresh):
             + RELOGIN, code="A01", detail=str(exc)) from exc
     log_info("Tolino-Token-Tausch: HTTP (Plugin).")
     return (client.refresh or candidate, client.hardware or hardware_id,
-            partner_id)
+            partner_id, client.access or "", client.expires_at)
 
 
 # The reader rotates tokens on its own; poll without replaying a rejected grant.
@@ -150,8 +153,9 @@ def grab_live_refresh(hardware, timeout=300, progress=None):
     """Read and exchange the Web Reader's CURRENT token in one wait loop.
 
     Das Zeitbudget beginnt vor dem ersten Grab und gilt fuer Fensterstart,
-    Lesen und Tausch. Returns (rotated_refresh, hardware_id, partner_id);
-    den Buchhändler bestimmt der ``iss``-Claim des gelesenen Tokens. Raises
+    Lesen und Tausch. Returns (rotated_refresh, hardware_id, partner_id,
+    access_token, expires_at); den Buchhändler bestimmt der ``iss``-Claim
+    des gelesenen Tokens. Raises
     TolinoAuthError when no Chromium browser is installed – the caller
     reports that and offers the manual route instead.
     """

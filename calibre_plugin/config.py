@@ -620,16 +620,24 @@ def _rotation_stamp(token, now=None):
     return now
 
 
-def save_credentials(account_name, refresh_token, hardware, partner_id=None):
+def save_credentials(account_name, refresh_token, hardware, partner_id=None,
+                     access_token="", access_expires_at=0):
     """Persist a new login: refresh token, hardware ID and detected shop.
 
-    Ein neuer Zugang ersetzt die Sitzung: der Access-Token des vorherigen
-    tolino-Kontos darf nicht weiterverwendet werden. Das aktive Konto bleibt
-    unberührt: ein neuer Zugang darf die Auswahl nicht umschalten.
+    Ein neuer Zugang ersetzt die Sitzung: ohne ``access_token`` wird der
+    Token des vorherigen tolino-Kontos geleert. Der Browser-Login reicht den
+    Token aus demselben Tausch herein, damit der naechste Zugriff nicht
+    sofort ein zweites Mal rotiert. Das aktive Konto bleibt unberührt: ein
+    neuer Zugang darf die Auswahl nicht umschalten.
     """
+    try:
+        expires = float(access_expires_at or 0)
+    except (TypeError, ValueError):
+        expires = 0.0
     values = {"refresh_token": refresh_token, "hardware_id": hardware,
               "refresh_rotated_at": _rotation_stamp(refresh_token),
-              "access_token": "", "access_expires_at": 0}
+              "access_token": str(access_token or ""),
+              "access_expires_at": expires}
     if partner_id:
         values["partner_id"] = partner_id
     return _update_account(account_name, values)

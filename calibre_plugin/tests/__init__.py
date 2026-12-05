@@ -115,3 +115,9 @@ def _isolate_real_config_store():
 
 if _install_calibre_config_stub():
     _isolate_real_config_store()
+
+
+def load_tests(loader, tests, pattern):
+    """Discovery im Testpaket: dieselbe Auswahl wie ``calibre_plugin.test_sync``."""
+    from calibre_plugin.test_sync import load_tests as load_plugin_tests
+    return load_plugin_tests(loader, tests, pattern)

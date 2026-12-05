@@ -20,14 +20,15 @@ class BrowserLoginWorker(QObject):
 
     def run(self):
         try:
-            refresh, hardware, partner_id = grab_live_refresh(
+            (refresh, hardware, partner_id, access,
+             expires_at) = grab_live_refresh(
                 self.hardware, timeout=LOGIN_TIMEOUT,
                 progress=self.progress.emit)
             # Vor dem Signal speichern: das Dashboard darf vorher schliessen,
             # ohne dass der Single-Use-Token verloren geht; ``False`` = Fehler.
             try:
                 stored = save_credentials(self.account_name, refresh, hardware,
-                                          partner_id)
+                                          partner_id, access, expires_at)
             except OSError:
                 # Auch eine belegte Dateisperre ist ein Speicherfehler, kein
                 # unerwarteter E99-Fehler im Anmeldefenster.

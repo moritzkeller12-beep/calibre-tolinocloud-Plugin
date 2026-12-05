@@ -109,6 +109,7 @@ class FakeTolinoClient:
         self.refresh = ""
         self.refresh_in = ""
         self.access = "access"
+        self.expires_at = 123.0
         FakeTolinoClient.instances.append(self)
 
     def _login(self):
@@ -138,7 +139,10 @@ class ExchangeTests(FakeClientCase):
         newer = jwt(iat=1500)
         result = _exchange_grabbed_token("hw", {"hardware": []},
                                         [access, older, newer])
-        self.assertEqual((newer, "hw", 1), result)
+        self.assertEqual((newer, "hw", 1), result[:3])
+        # Der Access-Token aus genau diesem Tausch wird mitgespeichert: der
+        # naechste Zugriff darf nicht sofort ein zweites Mal rotieren.
+        self.assertEqual(("access", 123.0), result[3:])
         self.assertEqual(newer, FakeTolinoClient.instances[0].refresh_in)
 
     def test_a_reader_hardware_id_replaces_the_stored_one(self):
@@ -184,9 +188,11 @@ class GrabFlowTests(FakeClientCase):
                       return_value={"window": True, "reader_tab": True}), \
                 patch("calibre_plugin.cdp.close_grabber_window",
                       return_value=True) as close:
-            refresh, hardware, partner = grab_live_refresh("hw", timeout=5)
+            refresh, hardware, partner, access, expires = grab_live_refresh(
+                "hw", timeout=5)
         self.assertTrue(refresh.startswith("eyJ"))
         self.assertEqual(("hw", 1), (hardware, partner))
+        self.assertEqual(("access", 123.0), (access, expires))
         self.assertTrue(close.called)
 
     def test_a_timeout_without_a_reader_tab_keeps_the_window_open(self):

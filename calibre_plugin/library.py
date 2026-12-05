@@ -252,19 +252,28 @@ def update_tolino_ids(database, updates, account_name=None):
     if not account_name:
         return 0
     api = database.new_api
+    by_book = {book_id: str(tolino_id or "").strip()
+               for book_id, tolino_id in updates if book_id is not None}
+    if not by_book:
+        return 0
+    # Ein Lesezugriff fuer alle Buecher: unveraenderte Zeilen werden nicht
+    # geschrieben, damit das Oeffnen einer Bibliothek nichts anfasst.
+    current = api.all_field_for(TOLINO_COLUMN, list(by_book)) or {}
     values = {}
-    for book_id, tolino_id in updates:
-        if book_id is None or not api.has_id(book_id):
+    for book_id, new_id in by_book.items():
+        if book_id not in current:
             continue
-        new_id = str(tolino_id or "").strip()
-        account_ids = _decode_tolino_ids(api.field_for(TOLINO_COLUMN, book_id))
+        previous = current.get(book_id)
+        account_ids = _decode_tolino_ids(previous)
         if new_id:
             account_ids[account_name] = new_id
         else:
             account_ids.pop(account_name, None)
-        values[book_id] = (
+        encoded = (
             json.dumps(account_ids, ensure_ascii=False, sort_keys=True,
                        separators=(",", ":")) if account_ids else "")
+        if encoded != str(previous or ""):
+            values[book_id] = encoded
     if not values:
         return 0
     api.set_field(TOLINO_COLUMN, values)

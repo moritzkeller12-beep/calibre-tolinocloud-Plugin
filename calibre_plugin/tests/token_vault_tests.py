@@ -344,7 +344,7 @@ class KeepaliveTests(VaultCase):
         config.save_account("B", {"refresh_token": "tok-B"})
         config.save_account("ohne", {"hardware_id": "hw"})
         with self.vault(server):
-            self.assertEqual(2, TOKEN_VAULT.keepalive_refresh())
+            self.assertEqual((2, 0), TOKEN_VAULT.keepalive_refresh())
         self.assertEqual("rot-1", config.account_summary("A")["refresh_token"])
         self.assertEqual("rot-2", config.account_summary("B")["refresh_token"])
         self.assertEqual("", config.account_summary("ohne")["refresh_token"])
@@ -355,7 +355,7 @@ class KeepaliveTests(VaultCase):
         config.save_account("A", {"refresh_token": "tok-A"})
         config.save_account("B", {"refresh_token": "tok-B"})
         with self.vault(server):
-            self.assertEqual(1, TOKEN_VAULT.keepalive_refresh())
+            self.assertEqual((1, 1), TOKEN_VAULT.keepalive_refresh())
         self.assertEqual("", config.account_summary("A")["refresh_token"])
         self.assertEqual("rot-1", config.account_summary("B")["refresh_token"])
 
@@ -366,7 +366,7 @@ class KeepaliveTests(VaultCase):
         with open(config.PREFERENCES.file_path, "w", encoding="utf-8") as handle:
             handle.write('{"accounts": [')
         with self.vault(server):
-            self.assertEqual(0, TOKEN_VAULT.keepalive_refresh())
+            self.assertEqual((0, 1), TOKEN_VAULT.keepalive_refresh())
         # Ein Token, dessen Rotation nicht gespeichert werden kann, darf gar
         # nicht erst eingeloest werden -- und das Konto bleibt unangetastet.
         self.assertEqual([], server.server.requests)
@@ -387,7 +387,7 @@ class KeepaliveTests(VaultCase):
 
         server = InterruptedStoreServer()
         with self.vault(server):
-            self.assertEqual(0, TOKEN_VAULT.keepalive_refresh())
+            self.assertEqual((0, 2), TOKEN_VAULT.keepalive_refresh())
         self.assertEqual(["tok-A"], server.used_tokens)
         with open(path, encoding="utf-8") as handle:
             self.assertEqual('{"accounts": [', handle.read())
@@ -401,7 +401,8 @@ class KeepaliveTests(VaultCase):
             "refresh_rotated_at": now, "hardware_id": "hw",
             "access_token": "acc-gut", "access_expires_at": now + 1800})
         with self.vault(server):
-            self.assertEqual(0, TOKEN_VAULT.keepalive_refresh(only_due=True))
+            self.assertEqual((0, 0), TOKEN_VAULT.keepalive_refresh(
+                only_due=True))
         self.assertEqual([], server.server.requests)
 
     def test_a_due_account_is_rotated_even_with_a_valid_access_token(self):
@@ -415,7 +416,8 @@ class KeepaliveTests(VaultCase):
             "access_expires_at": now + 1800})
         self.assertEqual(0, TOKEN_VAULT.due_in("A"))
         with self.vault(server):
-            self.assertEqual(1, TOKEN_VAULT.keepalive_refresh(only_due=True))
+            self.assertEqual((1, 0), TOKEN_VAULT.keepalive_refresh(
+                only_due=True))
         self.assertEqual([token], server.used_tokens)
         self.assertEqual("rot-1", config.account_summary("A")["refresh_token"])
 
