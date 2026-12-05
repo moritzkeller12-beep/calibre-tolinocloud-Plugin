@@ -253,7 +253,8 @@ def update_tolino_ids(database, updates, account_name=None):
         return 0
     api = database.new_api
     by_book = {book_id: str(tolino_id or "").strip()
-               for book_id, tolino_id in updates if book_id is not None}
+               for book_id, tolino_id in updates
+               if book_id is not None and api.has_id(book_id)}
     if not by_book:
         return 0
     # Ein Lesezugriff fuer alle Buecher: unveraenderte Zeilen werden nicht
@@ -261,8 +262,6 @@ def update_tolino_ids(database, updates, account_name=None):
     current = api.all_field_for(TOLINO_COLUMN, list(by_book)) or {}
     values = {}
     for book_id, new_id in by_book.items():
-        if book_id not in current:
-            continue
         previous = current.get(book_id)
         account_ids = _decode_tolino_ids(previous)
         if new_id:

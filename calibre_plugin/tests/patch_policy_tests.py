@@ -42,7 +42,7 @@ ALLOWED_PLUGIN_TARGETS = frozenset("""
 """.split())
 
 # Lokale Live-Tests liegen ausserhalb des Repos und werden nicht geprueft.
-SKIP_FILES = {"patch_policy_tests.py", "live_tests.py", "live_checks.py"}
+SKIP_FILES = {"patch_policy_tests.py", "live_tests.py"}
 
 # Steuerargumente von ``patch.multiple`` sind keine Attribute des Moduls.
 _MULTIPLE_CONTROLS = frozenset(("spec", "create", "spec_set", "autospec",

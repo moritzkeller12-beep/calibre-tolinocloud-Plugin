@@ -10,7 +10,7 @@ import unittest
 
 _TESTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests")
 # Gitignorierte Live-Tests sprechen echte Konten an und laufen nie mit.
-_LIVE_FILES = frozenset(("live_tests.py", "live_checks.py"))
+_LIVE_FILES = frozenset(("live_tests.py",))
 
 
 def load_tests(loader, _tests, _pattern):

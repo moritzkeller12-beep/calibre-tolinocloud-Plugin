@@ -129,13 +129,12 @@ def _collect_inventory(value, records, problems, container=""):
             # Eine ``null``-Liste neben einer gefuellten ist leer, kein Fehler:
             # Konten ohne gekaufte Buecher liefern so etwas. Ohne jede Liste
             # bleibt ``null`` ein unerwarteter Container.
-            items = {key: value[key] for key in nested}
-            listed = any(isinstance(item, (list, tuple))
-                         for item in items.values())
-            for key, item in items.items():
-                if item is None and listed:
+            listed = any(isinstance(value[key], (list, tuple))
+                         for key in nested)
+            for key in nested:
+                if value[key] is None and listed:
                     continue
-                _collect_inventory(item, records, problems, key)
+                _collect_inventory(value[key], records, problems, key)
             return
         if nested:
             value = {key: item for key, item in value.items()

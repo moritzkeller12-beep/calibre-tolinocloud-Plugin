@@ -95,10 +95,11 @@ def write_reading_updates(dashboard, read_updates, progress_updates,
 def mirror_account_reading(dashboard, account_name=None):
     """Gespeicherte tolino-IDs und Lesewerte des Kontos in Calibre spiegeln.
 
-    Der Konto-State ist die einzige Quelle: die ID-Spalte haengt damit nicht
-    an der Lebensdauer des Fensters, ein beim Schliessen abgebrochener Lauf
-    wird beim naechsten Oeffnen nachgezogen. Ohne eine dieser Spalten gibt
-    es nichts zu schreiben: die Bibliothek wird dann gar nicht erst gelesen.
+    Der Konto-State ist die einzige Quelle: eine gespeicherte ID erreicht die
+    Spalte auch ohne abgeschlossenen Lauf, ein beim Schliessen abgebrochener
+    Upload wird beim naechsten Oeffnen nachgezogen. Loeschungen raeumt der
+    naechste Sync auf. Ohne eine dieser Spalten gibt es nichts zu schreiben:
+    die Bibliothek wird dann gar nicht erst gelesen.
     """
     try:
         columns = column_state(dashboard.gui.current_db)
@@ -118,10 +119,15 @@ def mirror_account_reading(dashboard, account_name=None):
                 for key, entry in state.items()
                 if isinstance(entry, dict) and entry.get("tolino_id")
                 and str(key) in book_ids_by_key]
-            changed = update_tolino_ids(database, id_updates,
-                                        account_name=name)
-            if changed:
-                written += changed
+            try:
+                written = update_tolino_ids(database, id_updates,
+                                            account_name=name)
+            except Exception as exc:
+                # Eine gesperrte ID-Spalte darf die Lesespalten nicht
+                # blockieren, genau wie dort je Spalte abgesichert wird.
+                log_warning("tolino-IDs konnten nicht aktualisiert werden: %s"
+                            % sanitize_error(exc))
+            if written:
                 refresh_book_rows(dashboard,
                                   {book_id for book_id, _ in id_updates})
         # Erst alle Bücher auf unbekannt setzen, dann die Werte des Kontos

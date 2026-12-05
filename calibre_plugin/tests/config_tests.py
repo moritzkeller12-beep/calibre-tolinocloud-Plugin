@@ -107,6 +107,17 @@ class AccountTests(PreferencesCase):
         self.assertEqual("acc-neu",
                          config.account_tokens("A")["access_token"])
 
+    def test_a_browser_login_keeps_the_access_token_of_its_exchange(self):
+        # Der Tausch liefert Refresh- und Access-Token zusammen; ohne diesen
+        # Wert wuerde der naechste Zugriff sofort ein zweites Mal rotieren.
+        config.save_account("A", {"refresh_token": "tok-A"})
+        self.assertTrue(config.save_credentials(
+            "A", "tok-neu", "hw", 2, "acc-neu", 4102444800))
+        tokens = config.account_tokens("A")
+        self.assertEqual("acc-neu", tokens["access_token"])
+        self.assertEqual(4102444800, tokens["access_expires_at"])
+        self.assertEqual(2, tokens["partner_id"])
+
     def test_a_removed_account_is_not_recreated_by_a_late_callback(self):
         config.save_account("A", {"refresh_token": "tok-A"})
         config.save_account("B", {"refresh_token": "tok-B"})
