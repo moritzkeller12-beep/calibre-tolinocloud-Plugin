@@ -11,8 +11,6 @@ from calibre.utils.config import JSONConfig
 from .comparison import COPY_BOUND_FIELDS
 from .jwt import issued_at as _issued_at, lifetime_seconds as _lifetime
 
-# Der bisherige Store bleibt der aktive Datenspeicher: Der neue Namespace
-# aus dem 0.1.08-Entwicklungsstand wurde vor der Verteilung zurückgenommen.
 PREFERENCE_NAMESPACE = "plugins/Tolino Cloud Sync Lite"
 PREFERENCES = JSONConfig(PREFERENCE_NAMESPACE)
 DEFAULT_ACCOUNT_NAME = "default"

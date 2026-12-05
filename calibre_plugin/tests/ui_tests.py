@@ -13,8 +13,8 @@ from unittest.mock import patch
 from ..comparison import compare_inventory
 from ..errors import TolinoError
 from ..run_context import RunContext
-from ._support import (UUID, CalibreDatabase, RecordingFileDialog, UiCase,
-                       dashboard_stub, real_qt_stub, ui_module_for)
+from ._support import (UUID, CalibreDatabase, RecordingFileDialog, SyncThread,
+                       UiCase, dashboard_stub, real_qt_stub, ui_module_for)
 
 
 def comparison_rows(**kwargs):
@@ -39,6 +39,22 @@ def bare_dashboard(ui):
 
         def load_values(self):
             pass
+
+    return Dashboard
+
+
+def version_label():
+    label = types.SimpleNamespace(text="")
+    label.setText = lambda text: setattr(label, "text", text)
+    return label
+
+
+def labeled_dashboard(ui):
+    """Dashboard ohne Widgets, aber mit dem Versions-Label."""
+    class Dashboard(bare_dashboard(ui)):
+        def _build_ui(self):
+            super()._build_ui()
+            self.version_label = version_label()
 
     return Dashboard
 
@@ -213,11 +229,9 @@ class UpdateCheckTests(UiCase):
 
     def _dashboard(self):
         """Doppel mit den echten Update-Methoden; ohne Widget-Aufbau."""
-        status = types.SimpleNamespace(text="")
-        status.setText = lambda text: setattr(status, "text", text)
         dashboard = types.SimpleNamespace(
-            _call_thread=None, status=status, update_status=lambda: None)
-        for name in ("_finish_update", "_update_checked", "_update_failed"):
+            _call_thread=None, version_label=version_label())
+        for name in ("_show_version_result", "_update_checked", "_update_failed"):
             setattr(dashboard, name,
                     self.ui.dashboard.SyncDashboard.__dict__[name].__get__(
                         dashboard))
@@ -227,17 +241,50 @@ class UpdateCheckTests(UiCase):
         dashboard = self._dashboard()
         installed = self.ui.dashboard.version_text()
         dashboard._update_checked((0, 1, 9))
-        self.assertEqual(
-            "Vorabversion: installiert %s, main ist 0.1.09." % installed,
-            dashboard.status.text)
+        self.assertEqual("Vorabversion %s" % installed,
+                         dashboard.version_label.text)
         dashboard._update_checked(self.ui.dashboard.PLUGIN_VERSION)
-        self.assertEqual("Version %s ist aktuell." % installed,
-                         dashboard.status.text)
+        self.assertEqual("Plugin aktuell %s" % installed,
+                         dashboard.version_label.text)
         dashboard._update_checked((0, 1, 99))
-        self.assertEqual("Update verfügbar: 0.1.99.", dashboard.status.text)
+        self.assertEqual("Update auf 0.1.99 verfügbar",
+                         dashboard.version_label.text)
         dashboard._update_failed(OSError("kaputt"))
-        self.assertEqual("Update-Prüfung nicht möglich.",
-                         dashboard.status.text)
+        self.assertEqual("Version nicht prüfbar",
+                         dashboard.version_label.text)
+
+    def test_the_dashboard_starts_the_check_when_it_opens(self):
+        started = []
+
+        with patch.object(self.ui.dashboard, "start_call",
+                          lambda *args: started.append(args)):
+            dashboard = labeled_dashboard(self.ui)(None)
+        self.addCleanup(dashboard.deleteLater)
+        self.assertEqual(1, len(started))
+        dialog, call, on_done, on_failed = started[0]
+        self.assertIs(dashboard, dialog)
+        self.assertIs(self.ui.dashboard.version_on_main, call)
+        self.assertEqual(dashboard._update_checked.__func__, on_done.__func__)
+        self.assertEqual(dashboard._update_failed.__func__, on_failed.__func__)
+        self.assertEqual("Version wird geprüft …",
+                         dashboard.version_label.text)
+
+    def test_closing_the_dashboard_stops_the_version_check(self):
+        class Dashboard(labeled_dashboard(self.ui)):
+            def _save_visible_account(self, values=None):
+                return True
+
+        with patch.object(self.ui.dashboard, "start_call", lambda *args: None):
+            dashboard = Dashboard(None)
+        self.addCleanup(dashboard.deleteLater)
+        thread = SyncThread()
+        dashboard._call_thread = thread
+        dashboard._call_worker = object()
+        self.assertTrue(dashboard.close())
+        self.assertTrue(thread.stopped)
+        self.assertEqual(2000, thread.wait_timeout)
+        self.assertIsNone(dashboard._call_thread)
+        self.assertIsNone(dashboard._call_worker)
 
 
 class ReadingMirrorTests(UiCase):

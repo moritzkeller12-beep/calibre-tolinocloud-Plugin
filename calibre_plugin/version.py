@@ -33,12 +33,11 @@ def version_on_main(opener=urlopen, timeout=TIMEOUT):
     try:
         text = _read(MAIN_URL, opener, timeout)
     except HTTPError as exc:
-        try:
-            if exc.code != 404:
-                raise
-        finally:
-            # Die Fehlerantwort haelt sonst ihren Socket bis zum GC offen.
-            exc.close()
+        # Die Fehlerantwort haelt sonst ihren Socket bis zum GC offen.
+        code = exc.code
+        exc.close()
+        if code != 404:
+            raise
         text = _read(FALLBACK_URL, opener, timeout)
     match = _VERSION.search(text or "")
     if match is None:

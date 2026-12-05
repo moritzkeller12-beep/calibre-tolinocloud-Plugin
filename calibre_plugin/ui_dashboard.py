@@ -57,6 +57,7 @@ class SyncDashboard(DashboardParts, QDialog):
         self._hardware_edited = False
         self.hardware.textEdited.connect(self._mark_hardware_edited)
         self.load_values()
+        self.check_update()
 
     def _save_visible_account(self, values=None):
         """Das sichtbare Konto und die globalen Optionen EINMAL einlesen.
@@ -241,42 +242,44 @@ class SyncDashboard(DashboardParts, QDialog):
         self.settings_dialog.accept()
 
     def check_update(self):
-        """Installierte Version mit dem Stand auf GitHub main vergleichen."""
-        if self._call_thread is not None or _dialog_busy(self):
+        """Installierte Version im Hintergrund mit GitHub main vergleichen.
+
+        Das Ergebnis erscheint unter dem Schliessen-Knopf; Doppel ohne
+        Widget-Aufbau (Tests) überspringen die Prüfung.
+        """
+        if self._call_thread is not None:
             return
-        _apply_busy(self, True)
-        self.status.setText("Suche nach Updates …")
-        self.primary.setEnabled(False)
+        label = getattr(self, "version_label", None)
+        if label is None:
+            return
+        label.setText("Version wird geprüft …")
         start_call(self, version_on_main,
                    self._update_checked, self._update_failed)
 
     @gui_guard
     def _update_checked(self, version):
-        """Ergebnis der Prüfung in der Statuszeile melden."""
-        self._finish_update()
+        """Ergebnis der Prüfung unter dem Schliessen-Knopf melden."""
         if version > PLUGIN_VERSION:
-            self.status.setText("Update verfügbar: %s." % version_text(version))
+            text = "Update auf %s verfügbar" % version_text(version)
         elif version < PLUGIN_VERSION:
-            self.status.setText(
-                "Vorabversion: installiert %s, main ist %s."
-                % (version_text(), version_text(version)))
+            text = "Vorabversion %s" % version_text()
         else:
-            self.status.setText("Version %s ist aktuell." % version_text())
+            text = "Plugin aktuell %s" % version_text()
+        self._show_version_result(text)
 
     @gui_guard
     def _update_failed(self, error):
         """Netz- oder Formatfehler: der Stand auf main bleibt unbekannt."""
-        self._finish_update()
         log_warning("Update-Prüfung fehlgeschlagen: %s"
                     % sanitize_error(error))
-        self.status.setText("Update-Prüfung nicht möglich.")
+        self._show_version_result("Version nicht prüfbar")
 
-    def _finish_update(self):
-        """Prüf-Thread abgeben und die Bedienelemente wiederherstellen."""
+    def _show_version_result(self, text):
+        """Prüf-Thread abgeben und die Meldung setzen."""
         thread = self._call_thread
         self._call_thread = None
         _stop_thread(thread, timeout_ms=2000)
-        self.update_status()
+        self.version_label.setText(text)
 
     def primary_action(self):
         """Hauptknopf: vergleichen – oder einen laufenden Sync abbrechen.
@@ -878,11 +881,13 @@ class SyncDashboard(DashboardParts, QDialog):
             return
         if _active_work_thread(self):
             self.cancel_sync()
-        for thread_name, worker_name in (
-                ("thread", None),
-                ("prepare_thread", "prepare_worker"),
-                ("snapshot_thread", "snapshot_worker")):
-            _stop_thread(getattr(self, thread_name, None))
+        for thread_name, worker_name, timeout in (
+                ("thread", None, 3000),
+                ("prepare_thread", "prepare_worker", 3000),
+                ("snapshot_thread", "snapshot_worker", 3000),
+                ("_call_thread", "_call_worker", 2000)):
+            _stop_thread(getattr(self, thread_name, None),
+                         timeout_ms=timeout)
             setattr(self, thread_name, None)
             if worker_name:
                 setattr(self, worker_name, None)

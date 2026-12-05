@@ -30,11 +30,6 @@ class TolinoSyncAction(InterfaceAction):
         Calibre prüft beim Herunterfahren auf laufende Threads, deshalb muss
         der Keep-alive hier enden und nicht erst in einem atexit-Haken.
         """
-        self._finish_session()
-        super().shutting_down()
-
-    def _finish_session(self):
-        """Keep-alive anhalten; Calibre ruft `shutting_down` genau einmal."""
         try:
             from .token_vault import stop_token_keepalive
             stop_token_keepalive()
@@ -43,6 +38,7 @@ class TolinoSyncAction(InterfaceAction):
             from .tolino import log_warning
             log_warning("Tolino-Keep-alive konnte nicht beendet werden: %s"
                         % exc)
+        super().shutting_down()
 
     def show_dashboard(self):
         from .ui_dashboard import SyncDashboard

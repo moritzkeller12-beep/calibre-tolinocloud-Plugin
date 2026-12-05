@@ -258,6 +258,7 @@ class SyncThread:
         self.started = FakeSignal()
         self.finished = FakeSignal()
         self.wait_result = wait_result
+        self.wait_timeout = None
         self.stopped = False
         self.deleted = False
 
@@ -267,7 +268,8 @@ class SyncThread:
     def quit(self, *_args):
         self.stopped = True
 
-    def wait(self, *_args):
+    def wait(self, timeout=None):
+        self.wait_timeout = timeout
         return self.wait_result
 
     def setParent(self, parent):

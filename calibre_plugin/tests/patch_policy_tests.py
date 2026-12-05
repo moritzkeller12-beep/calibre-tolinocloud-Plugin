@@ -76,28 +76,19 @@ def _patch_member(name, aliases=frozenset()):
     return None
 
 
-def _patch_aliases(tree):
-    """Explizite Import-Aliase fuer ``patch`` (etwa ``mock_patch``)."""
-    aliases = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            for alias in node.names:
-                if alias.name == "patch":
-                    aliases.add(alias.asname or alias.name)
-    return aliases
-
-
-def _plugin_imports(tree):
-    """Lokale Namen -> vollqualifizierter Plugin-Pfad aus den Importen.
+def _imports(tree):
+    """Import-Aliase und lokale Namen -> Plugin-Pfad in einem Durchlauf.
 
     ``from ..cdp_transport import _Ws`` bindet ``_Ws`` an
     ``calibre_plugin.cdp_transport._Ws``; nur so erkennt die Richtlinie
     ``patch.object(_Ws, ...)`` als Plugin-Ziel. Die Tests liegen in
     ``calibre_plugin.tests``: Level 1 ist dieses Paket, Level 2 das Plugin.
     """
-    names = {}
+    aliases, names = set(), {}
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
+            aliases.update(alias.asname or alias.name for alias in node.names
+                           if alias.name == "patch")
             if node.level == 1:
                 base = "calibre_plugin.tests"
             elif node.level >= 2:
@@ -120,7 +111,7 @@ def _plugin_imports(tree):
                     local = alias.asname or alias.name.split(".", 1)[0]
                     names[local] = (alias.name if alias.asname
                                     else alias.name.split(".", 1)[0])
-    return names
+    return aliases, names
 
 
 def _module_name(node, imports=None):
@@ -216,8 +207,7 @@ def offenders():
         functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
         for cls in [n for n in tree.body if isinstance(n, ast.ClassDef)]:
             functions.extend(n for n in cls.body if isinstance(n, ast.FunctionDef))
-        aliases = _patch_aliases(tree)
-        imports = _plugin_imports(tree)
+        aliases, imports = _imports(tree)
         for func in functions:
             # Auch Helfer zaehlen: ein Patch im Helfer umgeht die Regel sonst.
             for target in _targets(func, aliases, imports):
@@ -239,13 +229,14 @@ replace.multiple(target="alias_multiple", value=1)
 mock.patch.object(module, "qualified_object")
 mock.patch.multiple("qualified_multiple", value=1)
 """)
+        aliases, _ = _imports(tree)
         self.assertEqual(
             ["module.direct_object", "direct_multiple",
              "direct_multiple.value", "module.alias_object",
              "alias_multiple", "alias_multiple.value",
              "module.qualified_object", "qualified_multiple",
              "qualified_multiple.value"],
-            _targets(tree, _patch_aliases(tree)))
+            _targets(tree, aliases))
 
     def test_imported_plugin_names_are_resolved(self):
         """``_Ws`` aus einem relativen Import ist Plugin-Logik, kein System."""
@@ -255,11 +246,12 @@ mock.patch.multiple("qualified_multiple", value=1)
             "from .. import config, sync_data\n"
             "patch.object(config, \"save_account\")\n"
             "patch.object(sync_data.active_tags, \"__call__\")\n")
+        aliases, imports = _imports(tree)
         self.assertEqual(
             ["calibre_plugin.cdp_transport._Ws._read_frame",
              "calibre_plugin.config.save_account",
              "calibre_plugin.sync_data.active_tags.__call__"],
-            _targets(tree, _patch_aliases(tree), _plugin_imports(tree)))
+            _targets(tree, aliases, imports))
         self.assertFalse(_allowed(
             "calibre_plugin.cdp_transport._Ws._read_frame"))
         self.assertFalse(_allowed(
@@ -272,7 +264,7 @@ mock.patch.multiple("qualified_multiple", value=1)
         tree = ast.parse(
             'patch.multiple("os", name="nt", spec=True)\n'
             'patch.object(os, "name", "nt")\n')
-        targets = _targets(tree, _patch_aliases(tree))
+        targets = _targets(tree, _imports(tree)[0])
         self.assertEqual(["os", "os.name", "os.name"], targets)
         self.assertEqual([], [item for item in targets if not _allowed(item)])
 
@@ -281,7 +273,7 @@ mock.patch.multiple("qualified_multiple", value=1)
         verstecken; Steuerargumente bleiben aussen vor."""
         tree = ast.parse("patch.multiple(calibre_plugin, fremd=ersatz,\n"
                          "                spec=True)\n")
-        targets = _targets(tree, _patch_aliases(tree))
+        targets = _targets(tree, _imports(tree)[0])
         self.assertEqual(["calibre_plugin", "calibre_plugin.fremd"], targets)
         self.assertFalse(_allowed("calibre_plugin.fremd"))
 

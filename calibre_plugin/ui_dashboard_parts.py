@@ -142,6 +142,11 @@ class DashboardParts:
         self._build_transfer_settings()
         self._build_account_settings()
         root.addWidget(_button("Schliessen", slot=self.close))
+        self.version_label = QLabel()
+        self.version_label.setToolTip(
+            "Vergleicht die installierte Plugin-Version mit dem Stand auf "
+            "GitHub (main).")
+        root.addWidget(self.version_label)
 
     def _build_main_actions(self, root):
         self.status = QLabel()
@@ -164,19 +169,13 @@ class DashboardParts:
         self.settings_button = _button(
             "Einstellungen …", "Upload-Formate und Konten.",
             self.open_settings)
-        self.update_button = _button(
-            "Auf Updates prüfen …",
-            "Vergleicht die installierte Version mit dem Stand auf GitHub "
-            "(main) und meldet das Ergebnis in der Statuszeile.",
-            self.check_update)
         _default_buttons(self.login_button, self.primary, self.settings_button)
         form = QFormLayout()
         for label, widget in (
                 (self.account_quick_label, self.account_quick),
                 ("", self.login_button), ("", self.primary),
                 ("", self.status), ("", self.progress_label),
-                ("", self.progress), ("", self.settings_button),
-                ("", self.update_button)):
+                ("", self.progress), ("", self.settings_button)):
             form.addRow(label, widget)
         root.addLayout(form)
 
