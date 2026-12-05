@@ -197,8 +197,9 @@ def _apply_busy(dialog, busy):
     """
     switchable = _active_work_thread(dialog)
     _set_enabled(dialog, ("account_new", "account_remove", "partner",
-                          "login_button", "settings_button", "hardware",
-                          "refresh", "formats"), not busy)
+                          "login_button", "settings_button",
+                          "update_button", "hardware", "refresh",
+                          "formats"), not busy)
     # Während Vergleich/Sync bleibt die Kontoauswahl bedienbar. Das gilt
     # auch dann, wenn `_apply_busy` vor dem Setzen des Threads läuft.
     _set_enabled(dialog, ("account_quick", "account_select"),

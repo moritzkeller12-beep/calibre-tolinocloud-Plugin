@@ -2,6 +2,7 @@
 
 ## 0.1.10
 
+- **Die installierte Version lässt sich prüfen.** «Auf Updates prüfen …» liest die Version auf GitHub (`main`), meldet das Ergebnis in der Statuszeile und kennzeichnet eine neuere installierte Version als «Vorabversion»; die Prüfung läuft im Hintergrund und ändert nichts.
 - **Vergleich und Sync bleiben nach einem Lauf aktuell.** Nach dem Sync werden die Buchzeilen neu geladen; ein erfolgreicher tolino-Abgleich trägt die `calibre_id` sofort ein. Die Lesestatus-Auswahl folgt dem gespeicherten Zustand, nicht nur einem vorhandenen Eintrag.
 - **Token-Erneuerung blockiert die Oberfläche nicht.** Lesende Zugriffe warten nicht mehr auf den Rotations-Lock; nur die Rotation selbst ist serialisiert.
 - **Weiterleitungen und Fehlercodes bleiben sicher.** Beim Wechsel von Schema, Host oder Port werden `Authorization` und Cookies entfernt; ein kaputter Port gilt als unsicherer Link (N02). B03 und N02 stehen auch in lokalen Cloud-Dialogen; die EPUB-/PDF-Prüfung sitzt im Client.

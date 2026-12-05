@@ -164,13 +164,19 @@ class DashboardParts:
         self.settings_button = _button(
             "Einstellungen …", "Upload-Formate und Konten.",
             self.open_settings)
+        self.update_button = _button(
+            "Auf Updates prüfen …",
+            "Vergleicht die installierte Version mit dem Stand auf GitHub "
+            "(main) und meldet das Ergebnis in der Statuszeile.",
+            self.check_update)
         _default_buttons(self.login_button, self.primary, self.settings_button)
         form = QFormLayout()
         for label, widget in (
                 (self.account_quick_label, self.account_quick),
                 ("", self.login_button), ("", self.primary),
                 ("", self.status), ("", self.progress_label),
-                ("", self.progress), ("", self.settings_button)):
+                ("", self.progress), ("", self.settings_button),
+                ("", self.update_button)):
             form.addRow(label, widget)
         root.addLayout(form)
 

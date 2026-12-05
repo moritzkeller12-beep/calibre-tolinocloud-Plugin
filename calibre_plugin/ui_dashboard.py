@@ -4,7 +4,7 @@ from .ui_common import (CANCEL_MESSAGE, COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP,
                         LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP,
                         LOGIN_NEXT_STEP, _active_work_thread, _apply_busy,
                         _dialog_busy, _login_failure_guidance, _stop_thread,
-                        gui_guard, start_worker)
+                        gui_guard, start_call, start_worker)
 from calibre.gui2 import error_dialog, info_dialog
 from .token_vault import TOKEN_VAULT
 from .config import (PREFERRED_FORMATS, account_by_name, account_summary,
@@ -18,6 +18,7 @@ from .sync_results import (finish_sync, mirror_account_reading,
                            mirror_comparison_reading, report, report_sync)
 
 from . import planning as _planning
+from .version import PLUGIN_VERSION, version_on_main, version_text
 from .errors import needs_new_login
 from .partners import partner_from_token, unknown_shop_error
 from .tolino import (BUSY_MESSAGE, RELOGIN, TolinoError, hardware_id, log_info,
@@ -48,6 +49,7 @@ class SyncDashboard(DashboardParts, QDialog):
         self.prepare_worker = None
         self.snapshot_thread = None
         self.snapshot_worker = None
+        self._call_thread = None
         self.account_name = ""
         self.setWindowTitle("tolino Cloud Sync")
         self.setMinimumWidth(560)
@@ -237,6 +239,44 @@ class SyncDashboard(DashboardParts, QDialog):
         if typed and self.account_name and not self.store_refresh(typed):
             return
         self.settings_dialog.accept()
+
+    def check_update(self):
+        """Installierte Version mit dem Stand auf GitHub main vergleichen."""
+        if self._call_thread is not None or _dialog_busy(self):
+            return
+        _apply_busy(self, True)
+        self.status.setText("Suche nach Updates …")
+        self.primary.setEnabled(False)
+        start_call(self, version_on_main,
+                   self._update_checked, self._update_failed)
+
+    @gui_guard
+    def _update_checked(self, version):
+        """Ergebnis der Prüfung in der Statuszeile melden."""
+        self._finish_update()
+        if version > PLUGIN_VERSION:
+            self.status.setText("Update verfügbar: %s." % version_text(version))
+        elif version < PLUGIN_VERSION:
+            self.status.setText(
+                "Vorabversion: installiert %s, main ist %s."
+                % (version_text(), version_text(version)))
+        else:
+            self.status.setText("Version %s ist aktuell." % version_text())
+
+    @gui_guard
+    def _update_failed(self, error):
+        """Netz- oder Formatfehler: der Stand auf main bleibt unbekannt."""
+        self._finish_update()
+        log_warning("Update-Prüfung fehlgeschlagen: %s"
+                    % sanitize_error(error))
+        self.status.setText("Update-Prüfung nicht möglich.")
+
+    def _finish_update(self):
+        """Prüf-Thread abgeben und die Bedienelemente wiederherstellen."""
+        thread = self._call_thread
+        self._call_thread = None
+        _stop_thread(thread, timeout_ms=2000)
+        self.update_status()
 
     def primary_action(self):
         """Hauptknopf: vergleichen – oder einen laufenden Sync abbrechen.

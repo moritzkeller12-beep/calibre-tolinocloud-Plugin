@@ -5,7 +5,10 @@ except ImportError:
     InterfaceActionBase = object
 
 
-PLUGIN_VERSION = (0, 1, 10)
+try:
+    from .version import PLUGIN_VERSION
+except ImportError:  # Metadaten-Test via runpy: kein Paketkontext
+    from calibre_plugin.version import PLUGIN_VERSION
 
 # GPL-3.0-or-later: siehe LICENSE (kompatibel zu Calibre, das unter GPL-3 steht).
 __license__ = "GPL-3.0-or-later"

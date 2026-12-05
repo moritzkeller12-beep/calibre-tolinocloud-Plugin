@@ -20,6 +20,8 @@ Plugin öffnen und **Bei tolino anmelden**. Ohne Browser lassen sich Zugangstoke
 
 Die Calibre-Spalten (`#tolino_id`, `#tolino_read`, `#tolino_progress`, `#tolino_ignore`) sind optional; in **Einstellungen …** legt jeder Knopf nur seine eigene Spalte an – danach Calibre neu starten.
 
+**Auf Updates prüfen …** vergleicht die installierte Version mit dem Stand auf GitHub (`main`) und meldet das Ergebnis in der Statuszeile; ist die installierte Version neuer, steht dort «Vorabversion». Die neue ZIP lässt sich wie oben beschrieben installieren.
+
 Ohne geöffnetes Calibre erneuert `python3 tools/token_refresh.py` fällige Konten; `--help` nennt die Optionen.
 
 Fehler aus dem tolino-Zugriff enthalten einen Code; die Abhilfe steht in der

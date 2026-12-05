@@ -208,6 +208,38 @@ class EscapeCloseTests(UiCase):
         self.assertTrue(dashboard.isVisible())
 
 
+class UpdateCheckTests(UiCase):
+    """Die Prüfung meldet Update, Vorabversion, aktuellen Stand und Fehler."""
+
+    def _dashboard(self):
+        """Doppel mit den echten Update-Methoden; ohne Widget-Aufbau."""
+        status = types.SimpleNamespace(text="")
+        status.setText = lambda text: setattr(status, "text", text)
+        dashboard = types.SimpleNamespace(
+            _call_thread=None, status=status, update_status=lambda: None)
+        for name in ("_finish_update", "_update_checked", "_update_failed"):
+            setattr(dashboard, name,
+                    self.ui.dashboard.SyncDashboard.__dict__[name].__get__(
+                        dashboard))
+        return dashboard
+
+    def test_the_check_reports_each_state(self):
+        dashboard = self._dashboard()
+        installed = self.ui.dashboard.version_text()
+        dashboard._update_checked((0, 1, 9))
+        self.assertEqual(
+            "Vorabversion: installiert %s, main ist 0.1.09." % installed,
+            dashboard.status.text)
+        dashboard._update_checked(self.ui.dashboard.PLUGIN_VERSION)
+        self.assertEqual("Version %s ist aktuell." % installed,
+                         dashboard.status.text)
+        dashboard._update_checked((0, 1, 99))
+        self.assertEqual("Update verfügbar: 0.1.99.", dashboard.status.text)
+        dashboard._update_failed(OSError("kaputt"))
+        self.assertEqual("Update-Prüfung nicht möglich.",
+                         dashboard.status.text)
+
+
 class ReadingMirrorTests(UiCase):
     """Lesestatus und Fortschritt sind getrennte Spalten."""
 

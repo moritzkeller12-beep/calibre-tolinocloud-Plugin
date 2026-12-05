@@ -134,8 +134,8 @@ class PluginArchiveTests(unittest.TestCase):
         self.assertEqual(42, namespace["answer"]())
 
     def test_the_documented_version_matches_the_plugin_version(self):
-        """README und CHANGELOG zeigen dieselbe Nummer wie __init__.py."""
-        tree = ast.parse((ROOT / "__init__.py").read_text(encoding="utf-8"))
+        """README und CHANGELOG zeigen dieselbe Nummer wie version.py."""
+        tree = ast.parse((SOURCE / "version.py").read_text(encoding="utf-8"))
         assignment = next(
             node for node in tree.body
             if isinstance(node, ast.Assign)
