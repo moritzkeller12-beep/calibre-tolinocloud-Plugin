@@ -990,13 +990,6 @@ class InventoryDialog(QDialog):
         path = self._download_path
         self._end_action()
         data = bytes(result or b"")
-        if data[:4] not in (b"%PDF", b"PK\x03\x04"):
-            # Eine HTML-Fehlerseite oder ein leerer Body ist kein Buch.
-            error_dialog(
-                self, "Download ungültig",
-                "Die Cloud-Antwort ist keine EPUB- oder PDF-Datei. "
-                "Gespeichert wurde nichts.", show=True)
-            return
         # Dateiendung an den gelieferten Inhalt anpassen (EPUB/PDF).
         target = str(path)
         if target.casefold().endswith(".epub") and data[:4] == b"%PDF":

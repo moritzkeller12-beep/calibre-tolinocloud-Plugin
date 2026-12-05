@@ -16,9 +16,9 @@ def missing_browser_error(status=""):
     ``status`` ist das Ergebnis der Host-Sonde aus ``find_browsers()``.
     """
     message = (
-        "Kein Chromium-Browser gefunden. Bitte Chrome, Chromium, Brave oder "
-        "Edge installieren – oder in den Einstellungen Zugangstoken und "
-        "Geräte-ID eintragen.")
+        "Kein Chromium-Browser gefunden. Bitte Chrome, Chromium, Brave, "
+        "Edge, Vivaldi oder Opera installieren – oder in den Einstellungen "
+        "Zugangstoken und Geräte-ID eintragen.")
     if status == "unavailable" and in_flatpak_sandbox():
         return (
             "Calibre läuft als Flatpak, aber «flatpak-spawn» fehlt. "
@@ -193,7 +193,9 @@ def _macos_browser_paths(home=None):
                 "Google Chrome.app/Contents/MacOS/Google Chrome",
                 "Chromium.app/Contents/MacOS/Chromium",
                 "Brave Browser.app/Contents/MacOS/Brave Browser",
-                "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"):
+                "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "Vivaldi.app/Contents/MacOS/Vivaldi",
+                "Opera.app/Contents/MacOS/Opera"):
             path = os.path.join(root, relative_path)
             if relative_path not in seen and os.path.isfile(path):
                 found.append([path])

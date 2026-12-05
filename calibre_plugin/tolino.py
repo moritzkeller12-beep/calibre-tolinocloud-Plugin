@@ -966,6 +966,13 @@ class TolinoClient:
             raise TolinoApiError("Download von Tolino fehlgeschlagen: %s" %
                                  sanitize_error(exc, (self.refresh, self.access)),
                                  code="N02", short="Der Download von Tolino ist fehlgeschlagen.")
+        if content[:4] not in (b"%PDF", b"PK\x03\x04"):
+            # Eine HTML-Fehlerseite oder ein leerer Body ist kein Buch; die
+            # Prüfung gehört zum Client, nicht in die aufrufende Oberfläche.
+            raise TolinoApiError(
+                "Die Cloud-Antwort ist keine EPUB- oder PDF-Datei.",
+                code="N02",
+                short="Die Cloud-Antwort ist keine EPUB- oder PDF-Datei.")
         return content
 
     def _sync_patch(self, payload):

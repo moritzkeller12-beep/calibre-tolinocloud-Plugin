@@ -547,13 +547,6 @@ class DownloadSaveTests(unittest.TestCase):
         self.assertIsNone(dialog._cached_client)
         self.assertTrue(shown.called)
 
-    def test_html_and_empty_bodies_are_not_saved(self):
-        for label, data in (("html", b"<html>Fehler</html>"), ("leer", b"")):
-            with self.subTest(label):
-                path, messages = self.save("%s.epub" % label, data)
-                self.assertFalse(os.path.exists(path))
-                self.assertEqual("error", messages[0][0])
-
 
 class ConfirmationTests(unittest.TestCase):
     """Vor Löschen und Ersetzen nennt das Plugin die Folgen."""

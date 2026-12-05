@@ -4,8 +4,8 @@ Qt-Namen importiert jedes UI-Modul direkt aus `qt.core`; hier liegt nur,
 was mehrere Module teilen. Ein Qt-Stub in den Tests greift damit an
 derselben Stelle wie der Produktivcode.
 """
+import contextlib
 import functools
-import re
 
 from qt.core import QObject, QThread, pyqtSignal
 from .tolino import TolinoError
@@ -143,28 +143,26 @@ def _retain(collection, item, finished):
 
 
 def _stop_thread(thread, timeout_ms=3000):
-    """Request a stop and wait at most `timeout_ms`; detach on timeout."""
+    """Request a stop and wait at most `timeout_ms`; detach on timeout.
+
+    Nur ein bereits von Qt zerstoertes Thread-Objekt darf hier still
+    scheitern; andere Programmierfehler werden weitergegeben.
+    """
     if thread is None:
         return True
-    try:
+    with contextlib.suppress(RuntimeError):
         thread.quit()
-    except Exception:
-        pass
     try:
         finished = bool(thread.wait(timeout_ms))
-    except Exception:
+    except RuntimeError:
         finished = False
     if not finished:
-        try:
+        with contextlib.suppress(RuntimeError):
             thread.setParent(None)
-        except Exception:
-            pass
         _retain(_THREADS, thread, thread.finished)
-        try:
+        with contextlib.suppress(RuntimeError):
             if thread.isFinished():
                 _discard_item(_THREADS, thread)
-        except Exception:
-            pass
     return finished
 
 
@@ -256,11 +254,10 @@ def sync_result_text(outcome, prefix="Fertig"):
 def _operation_line(item):
     """Eine Zeile je gescheitertem Schritt -- Name und kurzer Grund."""
     item = item if isinstance(item, dict) else {}
-    # `error` ist immer der bereits bereinigte Text aus sanitize_error().
+    # `error` ist immer der bereits bereinigte Text aus sanitize_error();
+    # den Fehlercode ergänzt der Producer (`_fail` im Worker), nicht diese
+    # Anzeige -- sonst stünde er bei manchen Texten zweimal da.
     detail = str(item.get("error") or "")
-    code_match = re.search(r"\(Code ([A-Z][0-9]{2})\)", detail)
-    if code_match and code_match.group(1) not in detail[-16:]:
-        detail += " (Code %s)" % code_match.group(1)
     return "- %s%s" % (item.get("label") or "Schritt",
                        (": " + detail) if detail else "")
 

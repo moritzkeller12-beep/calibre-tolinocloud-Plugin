@@ -10,7 +10,9 @@ Aktuelle Version: **0.1.10** (Details im [CHANGELOG](CHANGELOG.md)).
 2. In Calibre: **Einstellungen → Plugins → Plugin aus Datei laden** und die ZIP auswählen.
 3. Calibre neu starten.
 
-Voraussetzung: Calibre 6 oder neuer. Die automatische Anmeldung benötigt Chrome, Chromium, Brave oder Edge; verschlüsselte Web-Reader-Tokens zusätzlich PyCryptodome.
+Voraussetzung: Calibre 6 oder neuer. Die automatische Anmeldung benötigt
+einen Chromium-Browser (Chrome, Chromium, Brave, Edge, Vivaldi oder Opera);
+verschlüsselte Web-Reader-Tokens zusätzlich PyCryptodome.
 
 ## Benutzung
 
@@ -20,7 +22,8 @@ Die Calibre-Spalten (`#tolino_id`, `#tolino_read`, `#tolino_progress`, `#tolino_
 
 Ohne geöffnetes Calibre erneuert `python3 tools/token_refresh.py` fällige Konten; `--help` nennt die Optionen.
 
-Fehlermeldungen enthalten einen Code; die Abhilfe steht in der [Fehlercodeliste](docs/fehlercodes.md).
+Fehler aus dem tolino-Zugriff enthalten einen Code; die Abhilfe steht in der
+[Fehlercodeliste](docs/fehlercodes.md).
 
 ## Entwicklung
 

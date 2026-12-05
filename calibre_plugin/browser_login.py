@@ -2,7 +2,7 @@
 import time
 
 from . import cdp as cdp_module
-from .partners import UNKNOWN_SHOP, partner_from_token
+from .partners import partner_from_token, unknown_shop_error
 from .tolino import (RELOGIN, RELOGIN_THEN, TolinoAuthError,
                      TolinoClient, log_info, log_warning,
                      normalize_hardware_id, sanitize_error)
@@ -25,7 +25,7 @@ def _exchange_grabbed_token(hardware, grabbed, fresh):
     # niemandem und der echte Refresh-Token wuerde gar nicht probiert.
     known = {token: partner_from_token(token) for token in fresh}
     if not any(known.values()):
-        raise TolinoAuthError(UNKNOWN_SHOP + RELOGIN, code="B03")
+        raise unknown_shop_error(RELOGIN)
     candidate = min((token for token in fresh if known[token]),
                     key=lambda token: (
                         str((payload(token) or {}).get("typ", "")).casefold()

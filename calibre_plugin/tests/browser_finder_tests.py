@@ -174,19 +174,23 @@ class WindowsTests(unittest.TestCase):
 class MacTests(unittest.TestCase):
     """System- und Benutzer-Programme, je relativem Pfad einmal."""
 
-    def test_system_and_user_applications_are_deduplicated(self):
+    def test_system_and_user_applications_are_found_and_deduplicated(self):
         # Wie im Produktivcode: Programmordner plus relativer Buendelpfad.
         chrome = os.path.join("/Applications",
                               "Google Chrome.app/Contents/MacOS/Google Chrome")
-        brave = os.path.join("/Users/test", "Applications",
+        home = "/Users/test/Applications"
+        brave = os.path.join(home,
                              "Brave Browser.app/Contents/MacOS/Brave Browser")
+        vivaldi = os.path.join(home,
+                               "Vivaldi.app/Contents/MacOS/Vivaldi")
+        opera = os.path.join(home, "Opera.app/Contents/MacOS/Opera")
 
         def exists(path):
-            return path in (chrome, brave)
+            return path in (chrome, brave, vivaldi, opera)
 
         with patch("os.path.isfile", side_effect=exists):
             found = _macos_browser_paths(home="/Users/test")
-        self.assertEqual([[chrome], [brave]], found)
+        self.assertEqual([[chrome], [brave], [vivaldi], [opera]], found)
 
 
 class ErrorMessageTests(unittest.TestCase):

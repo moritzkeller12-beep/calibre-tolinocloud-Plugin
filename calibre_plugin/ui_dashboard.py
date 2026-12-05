@@ -19,7 +19,7 @@ from .sync_results import (finish_sync, mirror_account_reading,
 
 from . import planning as _planning
 from .errors import needs_new_login
-from .partners import UNKNOWN_SHOP, partner_from_token
+from .partners import partner_from_token, unknown_shop_error
 from .tolino import (BUSY_MESSAGE, RELOGIN, TolinoError, hardware_id, log_info,
                      log_warning, normalize_hardware_id,
                      normalize_refresh_token, report_error, sanitize_error)
@@ -328,8 +328,9 @@ class SyncDashboard(DashboardParts, QDialog):
             self.partner.currentData()
             if self._partner_chosen else None)
         if not partner_id:
-            error_dialog(self, "Buchhändler nicht erkannt", UNKNOWN_SHOP,
-                         show=True)
+            error = unknown_shop_error()
+            error_dialog(self, "Buchhändler nicht erkannt",
+                         report_error(error, "Anmeldung"), show=True)
             return False
         hardware = ""
         if not self._hardware_edited:

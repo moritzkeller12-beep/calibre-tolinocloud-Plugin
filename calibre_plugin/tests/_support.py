@@ -270,6 +270,9 @@ class SyncThread:
     def wait(self, *_args):
         return self.wait_result
 
+    def setParent(self, parent):
+        self.parent = parent
+
     def isFinished(self):
         return self.wait_result
 

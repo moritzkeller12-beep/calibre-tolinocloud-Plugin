@@ -148,6 +148,9 @@ class SyncWorker(_CancellableWorker):
         """
         detail = sanitize_error(exc, account_secrets(self.account_name) + (
             self._client.access if self._client else None,))
+        code = getattr(exc, "code", "") if isinstance(exc, TolinoError) else ""
+        if code and "(Code %s)" % code not in detail:
+            detail += " (Code %s)" % code
         self._finish_operation(operation, OP_FAILED, error=detail)
         log_warning("Schritt gescheitert (%s): %s"
                     % ((operation or {}).get("label") or "?", detail))

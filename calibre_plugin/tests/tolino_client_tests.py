@@ -664,10 +664,10 @@ class DownloadContentTests(unittest.TestCase):
 
     def test_the_downloaded_bytes_are_returned(self):
         backend = download_backend("https://cdn.pageplace.de/buch.epub")
-        opener, seen = content_opener(b"EPUB-INHALT")
+        opener, seen = content_opener(b"PK\x03\x04EPUB-INHALT")
         with write_client(backend) as client, patch(
                 "calibre_plugin.tolino._DOWNLOAD_OPENER", opener):
-            self.assertEqual(b"EPUB-INHALT", client.download("d1"))
+            self.assertEqual(b"PK\x03\x04EPUB-INHALT", client.download("d1"))
         request = seen[0]
         self.assertEqual("https://cdn.pageplace.de/buch.epub",
                          request.full_url)
@@ -677,13 +677,21 @@ class DownloadContentTests(unittest.TestCase):
                       {name.lower() for name in request.unredirected_hdrs})
         self.assertNotIn("t_auth_token",
                          {name.lower() for name in request.headers})
+        # Eine HTML-Fehlerseite ist kein Buch.
+        opener, _seen = content_opener(b"<html>Fehler</html>")
+        with write_client(backend) as client, patch(
+                "calibre_plugin.tolino._DOWNLOAD_OPENER", opener):
+            with self.assertRaises(TolinoApiError) as caught:
+                client.download("d1")
+        self.assertEqual("N02", caught.exception.code)
+        self.assertIn("keine EPUB- oder PDF-Datei", caught.exception.short)
 
     def test_a_foreign_cdn_gets_no_credentials(self):
         backend = download_backend("https://cdn.example.test/buch.epub")
-        opener, seen = content_opener(b"PDF")
+        opener, seen = content_opener(b"%PDF-1.7")
         with write_client(backend) as client, patch(
                 "calibre_plugin.tolino._DOWNLOAD_OPENER", opener):
-            self.assertEqual(b"PDF", client.download("d1"))
+            self.assertEqual(b"%PDF-1.7", client.download("d1"))
         headers = credentials(seen[0])
         for name in ("t_auth_token", "hardware_id", "reseller_id"):
             self.assertNotIn(name, headers)
@@ -960,10 +968,10 @@ class DeleteAndDownloadTests(unittest.TestCase):
 
     def test_the_download_info_asks_for_the_base64_id(self):
         backend = Backend()
-        opener = content_opener(b"x")[0]
+        opener = content_opener(b"PK\x03\x04x")[0]
         with write_client(backend) as client, patch(
                 "calibre_plugin.tolino._DOWNLOAD_OPENER", opener):
-            self.assertEqual(b"x", client.download("d1"))
+            self.assertEqual(b"PK\x03\x04x", client.download("d1"))
         # Literaler Wire-Wert: ein Fehler in der Kodierung darf den Sollwert
         # nicht mitverfaelschen (base64("d1") = "ZDE=", URL-kodiert).
         self.assertEqual(

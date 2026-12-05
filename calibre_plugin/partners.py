@@ -1,6 +1,7 @@
 """Tolino shops and their stable partner-ID mappings."""
 from urllib.parse import urlsplit
 
+from .errors import TolinoAuthError
 from .jwt import payload
 
 WEBREADER_URL = "https://webreader.mytolino.com/library/"
@@ -63,4 +64,10 @@ def partner_from_token(token):
 # Gemeinsame Meldung für Browser-Anmeldung und Handeingabe (Code B03).
 UNKNOWN_SHOP = ("Im Zugang ist kein Buchhändler erkennbar. Bitte in den "
                 "Einstellungen den Buchhändler wählen und den Zugang von Hand "
-                "eintragen. ")
+                "eintragen.")
+
+
+def unknown_shop_error(suffix=""):
+    """B03-Fehler für Browser-Anmeldung und Handeingabe an einer Stelle."""
+    message = UNKNOWN_SHOP + (" " + suffix if suffix else "")
+    return TolinoAuthError(message, code="B03")

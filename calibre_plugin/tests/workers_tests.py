@@ -161,6 +161,11 @@ class UploadTests(WorkerCase):
         self.assertNotIn(OTHER, worker.state)
         self.assertEqual((1, 1), (worker.outcome["uploaded"],
                                   worker.outcome["failed"]))
+        failed = next(item for item in worker.operations
+                      if item["status"] == "failed")
+        self.assertIn("(Code N03)", failed["error"])
+        report = self.ui.common.sync_result_text(worker.outcome)
+        self.assertEqual(1, report.count("(Code N03)"))
         self.assertIn("completed", emitted)
         self.assertNotIn("failed", emitted)
 

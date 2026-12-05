@@ -2,11 +2,15 @@
 
 ## 0.1.10
 
+- **Vergleich und Sync bleiben nach einem Lauf aktuell.** Nach dem Sync werden die Buchzeilen neu geladen; ein erfolgreicher tolino-Abgleich trägt die `calibre_id` sofort ein. Die Lesestatus-Auswahl folgt dem gespeicherten Zustand, nicht nur einem vorhandenen Eintrag.
+- **Token-Erneuerung blockiert die Oberfläche nicht.** Lesende Zugriffe warten nicht mehr auf den Rotations-Lock; nur die Rotation selbst ist serialisiert.
+- **Weiterleitungen und Fehlercodes bleiben sicher.** Beim Wechsel von Schema, Host oder Port werden `Authorization` und Cookies entfernt; ein kaputter Port gilt als unsicherer Link (N02). B03 und N02 stehen auch in lokalen Cloud-Dialogen; die EPUB-/PDF-Prüfung sitzt im Client.
+- **Das Release-Archiv ist auf allen Systemen byte-gleich.** Der Build normalisiert Zeilenenden, damit Vergleich und Prüfsumme stimmen.
 - **Die Browser-Anmeldung startet auch, wenn der Starter vor dem Browser endet.** Unter Windows ist der gestartete Prozess nur ein Starter: er endet nach gemessen 0,15 s, der DevTools-Port antwortet erst nach rund 0,5 s. Das Plugin wartet diese kurze Frist ab, statt den Kandidaten fälschlich als «reagiert nicht» zu verwerfen; unter Linux gilt dasselbe für einen Flatpak-/Snap-Wrapper.
 - **Das Anmeldefenster schliesst auch bei gesperrten Profildateien.** Windows gibt die Cache-Dateien erst kurz nach dem Browserende frei (WinError 32); das Temp-Profil wird jetzt mit Wiederholungen entfernt. Bleibt der Ordner trotzdem gesperrt, gilt das Fenster als geschlossen und die nächste Anmeldung wird nicht mehr mit «Das vorherige Anmeldefenster konnte nicht sicher geschlossen werden» blockiert.
 - **Die Tests laufen auch unter Windows.** POSIX-spezifische Prozessgruppen-Tests werden dort übersprungen, die Linux- und macOS-Fixtures bauen ihre Pfade mit `os.path.join`, und die Qt-Tests nutzen einen Ersatz für `QTest`, wenn Calibres PyQt6 die `Qt6Test`-DLL nicht mitbringt.
 - **Speichern meldet einen Schreibfehler, statt abzubrechen.** Ist die Einstellungsdatei schreibgeschützt oder von aussen gesperrt — unter Windows scheitert dann der atomare Ersatz —, liefern Anmeldung, Token-Rotation und Kontowechsel `False` statt einer Ausnahme, und die Oberfläche meldet «nicht speicherbar». Der Kontowechsel schrieb ausserdem per `__setitem__` am Datei-Lock vorbei.
-- **Intern:** Die Plattformunterschiede beim Browserstart stehen an einer Stelle (`_POSIX`, `_browser_spawn_options`, `_browser_group`, `_kill_browser`) statt verteilt im Code; die CI läuft zusätzlich unter Windows (Python 3.10 und 3.14) und lädt das Plugin-Archiv nur einmal statt je Job hoch. Token-Sammlungen führen eine gemeinsame Helferfunktion zusammen, und das Warten auf Reste beim Schliessen ist eine Frist.
+- **Intern:** Die Plattformunterschiede bei Browserstart und -beendigung sind an einer Stelle gebündelt statt verteilt im Code; die CI läuft zusätzlich unter Windows (Python 3.10 und 3.14) und lädt das Plugin-Archiv nur einmal statt je Job hoch. Token-Sammlungen führen eine gemeinsame Helferfunktion zusammen, und das Warten auf Reste beim Schliessen ist eine Frist.
 
 ## 0.1.09
 
