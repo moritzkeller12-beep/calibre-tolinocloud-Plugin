@@ -176,14 +176,16 @@ class MacTests(unittest.TestCase):
 
     def test_system_and_user_applications_are_found_and_deduplicated(self):
         # Wie im Produktivcode: Programmordner plus relativer Buendelpfad.
+        # Den Benutzerordner genauso zusammensetzen wie `_macos_browser_paths`
+        # (os.path.join(home, "Applications")); sonst weichen unter Windows
+        # die Trenner ab und nur der Systempfad passt.
         chrome = os.path.join("/Applications",
                               "Google Chrome.app/Contents/MacOS/Google Chrome")
-        home = "/Users/test/Applications"
-        brave = os.path.join(home,
-                             "Brave Browser.app/Contents/MacOS/Brave Browser")
-        vivaldi = os.path.join(home,
-                               "Vivaldi.app/Contents/MacOS/Vivaldi")
-        opera = os.path.join(home, "Opera.app/Contents/MacOS/Opera")
+        apps = os.path.join("/Users/test", "Applications")
+        brave = os.path.join(
+            apps, "Brave Browser.app/Contents/MacOS/Brave Browser")
+        vivaldi = os.path.join(apps, "Vivaldi.app/Contents/MacOS/Vivaldi")
+        opera = os.path.join(apps, "Opera.app/Contents/MacOS/Opera")
 
         def exists(path):
             return path in (chrome, brave, vivaldi, opera)
