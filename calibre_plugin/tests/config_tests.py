@@ -24,6 +24,43 @@ class StoreDoubleTests(unittest.TestCase):
         self.assertEqual(1, store["a"])
 
 
+class ReloadCacheTests(PreferencesCase):
+    """Unveraenderte Einstellungsdatei wird nicht erneut geparst."""
+
+    def test_the_file_is_parsed_once_until_its_signature_changes(self):
+        config.save_account("A", {"refresh_token": "tok-A"})
+        path = config.PREFERENCES.file_path
+        with patch("json.loads", wraps=json.loads) as loads:
+            self.assertEqual("tok-A",
+                             config.account_summary("A")["refresh_token"])
+            self.assertEqual("tok-A",
+                             config.account_summary("A")["refresh_token"])
+            self.assertEqual(1, loads.call_count)
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        data["accounts"][0]["refresh_token"] = "tok-B-laenger"
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        self.assertEqual("tok-B-laenger",
+                         config.account_summary("A")["refresh_token"])
+
+    def test_an_equal_size_external_change_is_seen(self):
+        """Auch ein gleich langer Tokenwechsel darf nicht im Cache haengen."""
+        config.save_account("A", {"refresh_token": "tok-A"})
+        path = config.PREFERENCES.file_path
+        before = os.path.getsize(path)
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        data["accounts"][0]["refresh_token"] = "tok-B"
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        self.assertEqual(before, os.path.getsize(path))
+        stamp = os.stat(path).st_mtime_ns + 1_000_000
+        os.utime(path, ns=(stamp, stamp))
+        self.assertEqual("tok-B",
+                         config.account_summary("A")["refresh_token"])
+
+
 class AccountTests(PreferencesCase):
     """Mehrere Konten bleiben getrennt; die Auswahl aendert keine Werte."""
 

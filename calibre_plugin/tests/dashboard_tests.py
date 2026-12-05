@@ -230,6 +230,17 @@ class MirrorTests(OrchestrationCase):
         self.assertIsNone(
             database.api.values[(TOLINO_PROGRESS_COLUMN, 1)])
 
+    def test_without_reading_columns_the_library_is_not_scanned(self):
+        calls = []
+        api = types.SimpleNamespace(
+            all_book_ids=lambda: calls.append(True) or [])
+        database = types.SimpleNamespace(field_metadata={}, new_api=api)
+        dashboard = dashboard_stub(account_name="A")
+        dashboard.gui = types.SimpleNamespace(current_db=database)
+        self.assertEqual(0, self.ui.sync_results.mirror_account_reading(
+            dashboard, "A"))
+        self.assertEqual([], calls)
+
     def test_an_unknown_comparison_progress_keeps_the_column(self):
         database = self.reading_database()
         database.api.values[(TOLINO_PROGRESS_COLUMN, 1)] = 42
@@ -447,6 +458,23 @@ class SettingsSaveTests(OrchestrationCase):
             self.assertFalse(dashboard.switch_account("Weg"))
         self.assertTrue(shown.called)
         self.assertEqual([True], loaded)
+
+    def test_a_logout_clears_the_whole_stored_access_token(self):
+        config.save_account("A", {"refresh_token": "tok-A",
+                                  "refresh_rotated_at": 123,
+                                  "hardware_id": "hw"})
+        config.save_access_token("A", "acc-A", 4102444800)
+        dashboard = self.dashboard_for_save(
+            account_name="A", refresh=FakeField("tok-A"),
+            update_status=lambda: None)
+        dashboard.logout()
+        tokens = config.account_tokens("A")
+        self.assertEqual("", tokens["refresh_token"])
+        self.assertEqual("", tokens["access_token"])
+        self.assertEqual(0, tokens["access_expires_at"])
+        self.assertEqual(0, tokens["refresh_rotated_at"])
+        self.assertEqual("hw", tokens["hardware_id"])
+        self.assertEqual("", dashboard.refresh.value)
 
     def test_a_logout_that_cannot_be_stored_keeps_the_token(self):
         shown = []

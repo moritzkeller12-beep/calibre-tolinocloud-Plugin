@@ -586,8 +586,12 @@ class InventoryDialog(QDialog):
                   "Markiere zuerst mindestens ein Buch in der Tabelle. "
                   "Mehrere Bücher wählst du mit Strg-/Shift-Klick aus.")
             return []
+        # Ein Gruppenfilter blendet nur Tabellenzeilen aus; die Auswahl kann
+        # sie je nach Qt-Version trotzdem enthalten. Ausgeblendete Zeilen
+        # duerfen keine Aktion -- erst recht kein Loeschen -- ausloesen.
         return [(index, self.rows[index]) for index in marked
-                if 0 <= index < len(self.rows)]
+                if 0 <= index < len(self.rows)
+                and not self.table.isRowHidden(index)]
 
     def choose_row_action(self):
         """Eine Stelle für alle Aktionen auf markierte Zeilen.

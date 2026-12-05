@@ -58,7 +58,7 @@ jobs:
           fi
 
       - name: Lint (unused imports, undefined names)
-        run: python -m pyflakes calibre_plugin/ __init__.py build_plugin.py
+        run: python -m pyflakes calibre_plugin/ __init__.py build_plugin.py tools/token_refresh.py
 
       - name: Build plugin zip
         run: python build_plugin.py

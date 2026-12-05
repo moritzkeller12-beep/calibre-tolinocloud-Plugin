@@ -11,7 +11,7 @@ from calibre.gui2 import error_dialog, info_dialog
 from .comparison import comparison_progress_updates, comparison_read_updates
 from .config import account_by_name, load_state
 from .identifiers import book_uuid, calibre_key
-from .library import (library_scope, update_progress_status,
+from .library import (column_state, library_scope, update_progress_status,
                       update_read_status, update_tolino_ids)
 from .tolino import log_warning, sanitize_error
 from .ui_common import (CANCEL_MESSAGE, sync_result_detail, sync_result_text)
@@ -93,8 +93,16 @@ def write_reading_updates(dashboard, read_updates, progress_updates,
 
 
 def mirror_account_reading(dashboard, account_name=None):
-    """Gespeicherte Lesewerte des angezeigten Kontos in Calibre spiegeln."""
+    """Gespeicherte Lesewerte des angezeigten Kontos in Calibre spiegeln.
+
+    Ohne eine der beiden Lesespalten gibt es nichts zu schreiben: die
+    Bibliothek wird dann gar nicht erst gelesen. Das haelt das Oeffnen und
+    den Kontowechsel auch bei grossen Bibliotheken schnell.
+    """
     try:
+        columns = column_state(dashboard.gui.current_db)
+        if not (columns["read"] or columns["progress"]):
+            return 0
         account = account_by_name(
             account_name or getattr(dashboard, "account_name", "")) or {}
         state = load_state(account.get("state"))

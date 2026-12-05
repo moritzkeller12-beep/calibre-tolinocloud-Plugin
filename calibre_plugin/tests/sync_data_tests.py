@@ -61,16 +61,30 @@ class TagPatchTests(unittest.TestCase):
 class ActiveTagTests(unittest.TestCase):
     """Die Historie zählt: eine spätere Entfernung hebt die Marke auf."""
 
-    def test_the_latest_add_wins_and_removal_clears_it(self):
-        patches = [tag("d1", "Grenzwelten", "collection", "tag-1"),
-                   tag("d1", "Grenzwelten", "collection", "tag-2")]
-        active = active_tags(patches, "collection")
-        self.assertEqual([("d1", "Grenzwelten")], list(active))
-        self.assertEqual("/publications/d1/tags/tag-2",
-                         active[("d1", "Grenzwelten")]["path"])
-        patches.append(tag("d1", "Grenzwelten", "collection", "tag-2",
-                           op="remove"))
-        self.assertEqual({}, active_tags(patches, "collection"))
+    def test_each_tag_id_is_removed_on_its_own(self):
+        key = ("d1", "Grenzwelten")
+        older = tag("d1", "Grenzwelten", "collection", "tag-1")
+        newer = tag("d1", "Grenzwelten", "collection", "tag-2")
+        # Zwei aktive Marken: die spaetere Add-Antwort gewinnt die Anzeige.
+        active = active_tags([older, newer], "collection")
+        self.assertEqual([key], list(active))
+        self.assertEqual(newer["path"], active[key]["path"])
+        # Nur tag-1 entfernt: tag-2 bleibt aktiv.
+        active = active_tags([older, newer, tag(
+            "d1", "Grenzwelten", "collection", "tag-1", op="remove")],
+            "collection")
+        self.assertEqual(newer["path"], active[key]["path"])
+        # Nur tag-2 entfernt: tag-1 bleibt aktiv.
+        active = active_tags([older, newer, tag(
+            "d1", "Grenzwelten", "collection", "tag-2", op="remove")],
+            "collection")
+        self.assertEqual(older["path"], active[key]["path"])
+        # Erst beide Entfernungen loeschen die Marke.
+        self.assertEqual({}, active_tags([
+            older, newer,
+            tag("d1", "Grenzwelten", "collection", "tag-1", op="remove"),
+            tag("d1", "Grenzwelten", "collection", "tag-2", op="remove")],
+            "collection"))
 
     def test_other_categories_names_and_broken_paths_are_ignored(self):
         patches = [tag("d1", "Grenzwelten", "system"),

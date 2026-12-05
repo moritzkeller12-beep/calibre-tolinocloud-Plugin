@@ -389,7 +389,8 @@ def two_books():
               "authors": "Frank Schätzing", "isbn": "9780306406157"},
              {"tolino_id": "d2", "title": "Zweites Buch",
               "authors": "Autor Zwei", "isbn": ""}]
-    return compare_inventory({1: first, 2: second}, {}, cloud, ["EPUB"])
+    return compare_inventory({1: first, 2: second}, {}, cloud, ["EPUB"],
+                             read_ids=set())
 
 
 class DestructiveSelectionTests(UiCase):
@@ -425,6 +426,40 @@ class DestructiveSelectionTests(UiCase):
         dialog.clear_cloud_delete_for_marked_rows()
         self.assertEqual([], dialog.selected_cloud_deletions())
         self.assertEqual(0, dialog._selection_counts()["deletions"])
+
+    def test_a_row_hidden_by_the_group_filter_is_not_marked_for_deletion(self):
+        """Der echte Filter darf eine markierte, unsichtbare Zeile nicht mitnehmen."""
+        first = {"uuid": UUID, "title": "Der Schwarm",
+                 "authors": "Frank Schätzing", "isbn": "9780306406157",
+                 "formats": ["EPUB"]}
+        second = {"uuid": SECOND, "title": "Zweites Buch",
+                  "authors": "Autor Zwei", "isbn": "", "formats": ["EPUB"]}
+        cloud = [
+            {"tolino_id": "d1", "title": "Der Schwarm",
+             "authors": "Frank Schätzing", "isbn": "9780306406157"},
+            {"tolino_id": "d2", "title": "Anderer Titel",
+             "authors": "Autor Zwei", "isbn": ""},
+        ]
+        dialog = self.dialog(compare_inventory(
+            {1: first, 2: second},
+            {UUID: {"tolino_id": "d1"}, SECOND: {"tolino_id": "d2"}},
+            cloud, ["EPUB"], read_ids=set()))
+        rows = {row["tolino_id"]: row for row in dialog.rows}
+        hidden = next(index for index, row in enumerate(dialog.rows)
+                      if row["tolino_id"] == "d1")
+        visible = next(index for index, row in enumerate(dialog.rows)
+                       if row["tolino_id"] == "d2")
+        dialog.group_filter.setCurrentIndex(
+            dialog.group_filter.findData("action"))
+        self.assertTrue(dialog.table.isRowHidden(hidden))
+        self.assertFalse(dialog.table.isRowHidden(visible))
+        # Der reale Strg+A-Pfad waehlt auch die ausgeblendete Zeile aus.
+        dialog.table.selectAll()
+        self.assertIn(hidden, [index.row() for index in
+                               dialog.table.selectionModel().selectedRows()])
+        dialog.delete_marked_from_cloud()
+        self.assertIsNone(rows["d1"].get("delete_cloud"))
+        self.assertTrue(rows["d2"].get("delete_cloud"))
 
     def test_a_book_outside_the_cloud_cannot_be_marked_for_deletion(self):
         book = {"uuid": UUID, "title": "Nur lokal",

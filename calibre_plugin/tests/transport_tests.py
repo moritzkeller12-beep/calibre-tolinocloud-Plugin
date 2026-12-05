@@ -218,24 +218,47 @@ class WebSocketTransportTests(unittest.TestCase):
         self.assertEqual(b"ping-data", seen[0][3])
 
     def test_a_skipped_message_does_not_count_towards_the_next_one(self):
-        """Der Fragmentpuffer wird nach jeder Nachricht geleert."""
-        ws = _Ws(None)
-        frames = iter([
+        """Eine uebersprungene Binaernachricht laesst die naechste unberuehrt."""
+        left, right = self.socket_pair(timeout=3)
+        ready = threading.Event()
+
+        def frame(fin, opcode, payload):
+            return bytes([fin | opcode, len(payload)]) + payload
+
+        def server():
+            ready.wait(3)
+            # Fragmentierte Binaernachricht (wird ignoriert), dann Text.
+            right.sendall(frame(0x00, 0x2, b'{"id": '))
+            right.sendall(frame(0x80, 0x0, b"1}"))
+            right.sendall(frame(0x80, 0x1, b'{"id": 2}'))
+
+        thread = threading.Thread(target=server)
+        thread.start()
+        ready.set()
+        try:
+            self.assertEqual({"id": 2}, _Ws(left).recv_json(timeout=3))
+        finally:
+            thread.join(3)
+
+    def test_the_fragment_size_is_passed_to_the_next_frame(self):
+        """Der Fragmentpuffer wird nach jeder Nachricht auf 0 zurueckgesetzt."""
+        class FrameListWs(_Ws):
+            def __init__(self, frames):
+                self.frames = iter(frames)
+                self.pending = []
+                self.buf = b""
+
+            def _read_frame(self, _deadline, pending=0):
+                self.pending.append(pending)
+                return next(self.frames)
+
+        ws = FrameListWs([
             (False, 0x2, b'{"id": '),
             (True, 0x0, b"1}"),
             (True, 0x1, b'{"id": 2}'),
         ])
-        pending = []
-
-        def read_frame(_deadline, pending_size=0):
-            pending.append(pending_size)
-            return next(frames)
-
-        with patch.object(_Ws, "_read_frame", staticmethod(read_frame)):
-            # Die fragmentierte Binaernachricht wird im selben Aufruf
-            # uebersprungen; zurueck kommt die Textnachricht danach.
-            self.assertEqual({"id": 2}, ws.recv_json(timeout=1))
-        self.assertEqual([0, 7, 0], pending)
+        self.assertEqual({"id": 2}, ws.recv_json(timeout=1))
+        self.assertEqual([0, 7, 0], ws.pending)
 
     def test_an_oversized_frame_is_rejected_before_reading_the_payload(self):
         """Die Laengenangabe darf keinen beliebig grossen Puffer anfordern."""

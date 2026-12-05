@@ -510,7 +510,7 @@ def _leftover_remote_row(row, disputed, title_counts, row_index):
 
 
 def compare_inventory(metadata_by_id, state, inventory, preferred_formats=(),
-                      read_ids=(), read_column=False, progress_by_id=None):
+                      read_ids=None, read_column=False, progress_by_id=None):
     """Return deterministic local/remote rows for the pre-sync confirmation view.
 
     Matching is deliberately conservative and ordered:

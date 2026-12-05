@@ -489,6 +489,13 @@ class ReadingStateTests(unittest.TestCase):
         self.assertEqual([(1, 42)], comparison_progress_updates(rows))
         self.assertEqual("42 % · 3/10", rows[0]["progress"].text)
 
+    def test_the_default_read_status_is_unknown(self):
+        """Ohne ``read_ids`` gilt der Stand als unbekannt, nicht als leer."""
+        rows = compare_inventory({1: book()},
+                                 {UUID: {"tolino_id": "d1"}}, [cloud()],
+                                 ["EPUB"])
+        self.assertFalse(rows[0]["read"].known)
+
     def test_unknown_values_are_no_change_at_all(self):
         rows = self.rows()
         self.assertFalse(rows[0]["read"].changed)

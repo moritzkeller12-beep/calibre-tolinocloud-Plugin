@@ -50,7 +50,14 @@ def tag_id_from_patch(item):
 
 
 def active_tags(patches, category, name=None):
-    """Reduce add/remove history to ``{(book_id, tag_name): active patch}``."""
+    """Reduce add/remove history to ``{(book_id, tag_name): latest patch}``.
+
+    Adds und Entfernungen werden je Marken-ID gefuehrt: Entfernt der Verlauf
+    nur ``tag-1``, bleibt eine ebenfalls aktive ``tag-2`` bestehen. Nennt
+    ein Hinzufuegen keine ID (die Cloud tut das in ihrem Verlauf), entfernt
+    eine spaetere ID-Entfernung diese anonyme Marke als Rueckfall; sonst
+    bliebe sie faelschlich stehen.
+    """
     active = {}
     for item in patches:
         if not isinstance(item, dict):
@@ -64,11 +71,22 @@ def active_tags(patches, category, name=None):
         if parts is None:
             continue
         key = (parts[0], str(value.get("name") or ""))
+        tag_id = parts[1]
+        entries = active.setdefault(key, [])
         if _is_removal(item):
-            active.pop(key, None)
+            if any(entry_id == tag_id for entry_id, _patch in entries):
+                entries[:] = [entry for entry in entries
+                              if entry[0] != tag_id]
+            else:
+                # Keine passende ID im Verlauf: die ID-lose Marke meinen.
+                entries[:] = [entry for entry in entries if entry[0] != ""]
         else:
-            active[key] = item
-    return active
+            entries[:] = [entry for entry in entries
+                          if entry[0] != tag_id]
+            entries.append((tag_id, item))
+        if not entries:
+            active.pop(key, None)
+    return {key: entries[-1][1] for key, entries in active.items()}
 
 
 def read_tag_patches(patches):

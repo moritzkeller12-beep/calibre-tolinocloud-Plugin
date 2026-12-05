@@ -31,6 +31,9 @@ DEFAULT_ACCOUNT = {
 ACCOUNT_KEYS = tuple(key for key in DEFAULT_ACCOUNT if key != "name")
 _SETTINGS_LOCK = threading.RLock()
 _UNSET = object()
+# Signatur des zuletzt gelesenen Stands:
+# (Pfad, mtime_ns, Groesse, Inode, ctime_ns).
+_RELOAD_SIGNATURE = None
 # `_SETTINGS_LOCK` gilt nur in diesem Prozess; eine zweite Calibre-Instanz
 # kann dieselbe Datei schreiben. Wo verfuegbar, schuetzt eine Dateisperre.
 _LOCK_STATE = threading.local()
@@ -153,27 +156,48 @@ def token_rotation_lock():
 
 
 def _reload():
-    """Datei bei jedem Zugriff lesen; nur ein vollstaendiger Stand zaehlt.
+    """Datei nur bei geaenderter Signatur lesen; vollstaendiges JSON zaehlt.
 
-    Andere Prozesse schreiben dieselbe Datei. Gelesen wird der Rohinhalt
-    statt des Zeitstempels (grobe Aufloesung), und nur vollstaendiges JSON
-    wird uebernommen -- Calibres `refresh()` naehme auch eine halbe Datei
-    samt Konten.
+    Andere Prozesse schreiben dieselbe Datei. Die Signatur aus Pfad,
+    ``st_mtime_ns``, Groesse, Inode und ``st_ctime_ns`` macht die haeufigen
+    Zugriffe (Status, Kontoueversicht) fast kostenlos: bei Gleichstand bleibt
+    der Stand im Speicher. Aendert sich die Signatur, wird der Rohinhalt
+    gelesen; nur vollstaendiges JSON wird uebernommen -- Calibres `refresh()`
+    naehme auch eine halbe Datei samt Konten. Inode und ctime verengen das
+    Fenster; auf POSIX deckt ctime auch eine gleich grosse Ersetzung mit
+    wiederhergestellter mtime auf. Bleibt die Signatur vollstaendig gleich,
+    gilt der Speicherstand -- der bewusste Preis dafuer, die Datei nicht bei
+    jedem Zugriff zu lesen.
 
     ``False`` heisst: vorhanden, aber unbrauchbar (gesperrt, E/A-Fehler,
     halb geschrieben). Lesen bleibt dann beim letzten guten Stand, ein
     Schreibvorgang bricht ab; das ist nicht dasselbe wie «keine Datei».
     """
+    global _RELOAD_SIGNATURE
     with _SETTINGS_LOCK:
         path = getattr(PREFERENCES, "file_path", None)
         if not path:
+            return True
+        path = str(path)
+        try:
+            stat = os.stat(path)
+        except FileNotFoundError:
+            # Keine Datei: der Cache ist der Stand (frische Installation oder
+            # gerade geloescht). Ein spaeter angelegter Stand wird erkannt.
+            return True
+        except OSError:
+            # Datei existiert, ist aber nicht pruefbar: Cache behalten und
+            # Schreibvorgaenge abbrechen.
+            return False
+        signature = (path, stat.st_mtime_ns, stat.st_size,
+                     stat.st_ino, stat.st_ctime_ns)
+        if signature == _RELOAD_SIGNATURE:
             return True
         try:
             with open(path, "rb") as handle:
                 raw = handle.read()
         except FileNotFoundError:
-            # Keine Datei: der Cache ist der Stand (frische Installation oder
-            # gerade geloescht). Ein spaeter angelegter Stand wird erkannt.
+            # Zwischen `stat` und `open` entfernt: der Cache ist der Stand.
             return True
         except OSError:
             # Datei existiert, ist aber nicht lesbar: Cache behalten und
@@ -186,13 +210,14 @@ def _reload():
             data = None
         if not isinstance(data, dict):
             # Halb geschrieben: nicht uebernehmen und jeden Schreibvorgang
-            # abbrechen, statt die halbe Datei zu ersetzen. Jeder weitere
-            # Zugriff versucht es erneut.
+            # abbrechen, statt die halbe Datei zu ersetzen. Die Signatur
+            # bleibt alt, damit jeder weitere Zugriff es erneut versucht.
             return False
         # `clear`/`update` umgehen Calibres committendes `__setitem__`:
         # ein Lesevorgang darf die Datei nicht schreiben.
         dict.clear(PREFERENCES)
         dict.update(PREFERENCES, data)
+        _RELOAD_SIGNATURE = signature
         return True
 
 
@@ -202,10 +227,15 @@ def _commit():
     ``False`` heisst: der Stand liegt nur im Speicher. Unter Windows scheitert
     der atomare Ersatz an einer schreibgeschuetzten oder von aussen gesperrten
     Datei; der Aufrufer meldet «nicht speicherbar» statt eines Tracebacks.
+    Nach einem Fehlschlag wird die Lesesignatur verworfen: der Speicher kann
+    den nicht geschriebenen Stand tragen, der naechste Zugriff muss die Datei
+    wieder als Quelle nehmen.
     """
+    global _RELOAD_SIGNATURE
     try:
         PREFERENCES.commit()
     except OSError:
+        _RELOAD_SIGNATURE = None
         return False
     _restrict_permissions(getattr(PREFERENCES, "file_path", None))
     return True

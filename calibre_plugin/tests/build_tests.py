@@ -19,6 +19,9 @@ def _docstring_owners(text):
 
 class PluginArchiveTests(unittest.TestCase):
     def test_build_includes_plugin_modules_and_excludes_test_runner(self):
+        # Ein kuenftiges calibre_plugin/__init__.py darf den Wurzeleintrag
+        # nicht als zweiten, gleichnamigen ZIP-Eintrag verdoppeln.
+        self.assertEqual(len(FILES), len(set(FILES)))
         self.assertIn("token_vault.py", FILES)
         self.assertIn("planning.py", FILES)
         self.assertIn("ui_dialogs.py", FILES)
