@@ -41,6 +41,28 @@ def book_key_index(dashboard):
     return book_ids, mapping
 
 
+def refresh_book_rows(dashboard, book_ids):
+    """Betroffene Zeilen der Calibre-Ansicht neu zeichnen (best effort).
+
+    Calibres `new_api.set_field` schreibt die Datenbank, ohne die Ansicht zu
+    aktualisieren. Ohne diesen Aufruf zeigen die tolino-Spalten nach einem
+    Lauf ihren alten Stand, bis etwas anderes die Zeilen neu zeichnet.
+    """
+    if not book_ids:
+        return
+    view = getattr(getattr(dashboard, "gui", None), "library_view", None)
+    model = getattr(view, "model", None)
+    if callable(model):
+        model = model()
+    refresh = getattr(model, "refresh_ids", None)
+    if callable(refresh):
+        try:
+            refresh(tuple(sorted(book_ids, key=str)))
+        except Exception as exc:
+            log_warning("Calibre-Ansicht konnte nicht aktualisiert werden: %s"
+                        % sanitize_error(exc))
+
+
 def write_reading_updates(dashboard, read_updates, progress_updates,
                           error_label):
     """Write confirmed values and refresh the affected rows once.
@@ -65,19 +87,8 @@ def write_reading_updates(dashboard, read_updates, progress_updates,
         except Exception as exc:
             log_warning("%s: %s" % (error_label, sanitize_error(exc)))
     if written:
-        book_ids = {book_id for book_id, _value
-                    in read_updates + progress_updates}
-        view = getattr(getattr(dashboard, "gui", None), "library_view", None)
-        model = getattr(view, "model", None)
-        if callable(model):
-            model = model()
-        refresh = getattr(model, "refresh_ids", None)
-        if callable(refresh):
-            try:
-                refresh(tuple(book_ids))
-            except Exception as exc:
-                log_warning("Calibre-Ansicht konnte nicht aktualisiert werden: %s"
-                            % sanitize_error(exc))
+        refresh_book_rows(dashboard, {book_id for book_id, _value
+                                      in read_updates + progress_updates})
     return written
 
 
@@ -199,15 +210,25 @@ def persist_sync_result(dialog, updates, worker=None):
              lambda db: update_progress_status(
                  db, list(getattr(worker, "progress_updates", ()) or ()))),
         ])
+    written = 0
     for key, label, write in writers:
         if not columns.get(key):
             continue
         try:
-            write(dialog.gui.current_db)
+            written += int(write(dialog.gui.current_db) or 0)
         except Exception as exc:
             failures.append(label)
             log_warning("%s: Schreiben in Calibre fehlgeschlagen: %s"
                         % (label, sanitize_error(exc)))
+    if written:
+        # `None` hat keine Zeile in der Ansicht; nur echte Buchnummern.
+        book_ids = {book_id for book_id, _value in updates or ()
+                    if book_id is not None}
+        for attribute in ("read_updates", "progress_updates"):
+            book_ids.update(book_id for book_id, _value
+                            in getattr(worker, attribute, ()) or ()
+                            if book_id is not None)
+        refresh_book_rows(dialog, book_ids)
     return failures
 
 

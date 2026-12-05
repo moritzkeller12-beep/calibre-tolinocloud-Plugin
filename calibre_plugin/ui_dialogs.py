@@ -67,7 +67,14 @@ def _metadata_first(row):
             + comparison_sort_key(row)[2:])
 
 
-_read_first = _by_presence(lambda row: bool(row.get("read")))
+def row_choice(row, key):
+    """Aktuelle Auswahl einer Vergleichszeile; «read» liegt im ReadState."""
+    if key == "read":
+        return bool(getattr(row.get("read"), "chosen", False))
+    return bool(row.get(key))
+
+
+_read_first = _by_presence(lambda row: row_choice(row, "read"))
 
 
 def _by_progress(row):
@@ -277,12 +284,12 @@ class InventoryDialog(QDialog):
          ("read", True,
           "sind schon gelesen oder liegen nicht in der Cloud"),
          lambda row: (row_capabilities(row)["read"]
-                      and not row.get("read"))),
+                      and not row_choice(row, "read"))),
         ("Als ungelesen markieren", "set_column_for_marked_rows",
          ("read", False,
           "sind bereits ungelesen oder liegen nicht in der Cloud"),
          lambda row: (row_capabilities(row)["read"]
-                      and row.get("read"))),
+                      and row_choice(row, "read"))),
         ("Aus tolino herunterladen …", "download_selected", (),
          lambda row: row_capabilities(row)["download"]),
         ("Aus der tolino Cloud löschen …", "delete_marked_from_cloud", (),
@@ -713,7 +720,7 @@ class InventoryDialog(QDialog):
             # Eine deaktivierte Aktion nie angehakt zeigen -- sonst sähe eine
             # ignorierte oder zum Löschen markierte Zeile ausgewählt aus.
             item.setCheckState(Qt.CheckState.Checked
-                               if bool(row.get(key)) and enabled
+                               if row_choice(row, key) and enabled
                                else Qt.CheckState.Unchecked)
             if (key == "upload" and row.get("match_reason") in
                     ("title_only", "ambiguous")):

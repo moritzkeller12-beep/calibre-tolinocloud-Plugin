@@ -240,6 +240,37 @@ class InventoryDialogTests(UiCase):
                          dialog.table.item(0, dialog.AUTHORS_COLUMN).text())
         self.assertEqual(0, dialog._selection_counts()["work"])
 
+    def test_the_read_checkbox_follows_the_cloud_state(self):
+        from PyQt6.QtCore import Qt
+
+        for read_ids, expected in ((set(), Qt.CheckState.Unchecked),
+                                   ({"d1"}, Qt.CheckState.Checked)):
+            with self.subTest(read_ids=read_ids):
+                dialog = self._dialog(comparison_rows(read_ids=read_ids))
+                item = dialog.table.item(0, dialog.ACTION_KEYS.index("read"))
+                self.assertEqual(expected, item.checkState())
+
+    def test_the_menu_offers_the_action_the_row_needs(self):
+        """Das Menue folgt der Auswahl im ReadState, nicht seinem Wert."""
+        for read_ids, mark_read in ((set(), True), ({"d1"}, False)):
+            with self.subTest(read_ids=read_ids):
+                dialog = self._dialog(comparison_rows(read_ids=read_ids))
+                row = dialog.rows[0]
+                offered = {label for label, _method, _args, predicate
+                           in dialog.ROW_ACTIONS if predicate(row)}
+                self.assertEqual(mark_read, "Als gelesen markieren" in offered)
+                self.assertEqual(not mark_read,
+                                 "Als ungelesen markieren" in offered)
+
+    def test_sorting_by_read_moves_chosen_books_first(self):
+        dialog = self.ui.dialogs.InventoryDialog(two_books())
+        select_rows(dialog.table, [1])
+        dialog.set_column_for_marked_rows("read", True, "sind schon gelesen")
+        dialog._sort_by_column(dialog.ACTION_KEYS.index("read"))
+        self.assertEqual("Zweites Buch", dialog.rows[0]["title"])
+        self.assertTrue(dialog.rows[0]["read"].chosen)
+        self.assertFalse(dialog.rows[1]["read"].chosen)
+
     def test_marked_rows_can_be_set_to_unread(self):
         dialog = self._dialog()
         mark_unread(dialog)

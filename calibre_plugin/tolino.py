@@ -10,8 +10,7 @@ import traceback
 import uuid
 from urllib.error import HTTPError
 from urllib.parse import urlencode, quote as _url_quote, urlsplit
-from urllib.request import (HTTPRedirectHandler, Request, build_opener,
-                           urlopen)
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .errors import (SETTINGS_WRITE_DETAIL, TolinoApiError, TolinoAuthError,
                      TolinoError)
@@ -132,30 +131,67 @@ _ACCESS_MARGIN_MAX = 300
 # Laufzeit aus ``expires_in``.
 _CLOCK_SKEW_TOLERANCE = 300
 
+# Zugangs- und Geraete-Header gelten fuer genau einen Ursprung.
+_CREDENTIAL_HEADERS = frozenset(("t_auth_token", "hardware_id",
+                                 "reseller_id", "authorization", "cookie",
+                                 "proxy-authorization"))
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(parts):
+    """(Schema, Host, Port) einer URL; ein unlesbarer Port wirft ValueError."""
+    scheme = (parts.scheme or "").casefold()
+    port = parts.port
+    return (scheme, (parts.hostname or "").casefold(),
+            port if port is not None else _DEFAULT_PORTS.get(scheme))
+
+
 class _SafeRedirects(HTTPRedirectHandler):
     """Prueft ein Weiterleitungsziel, bevor urllib es kontaktiert.
 
     Die Pruefung des finalen Links nach `urlopen` kommt zu spaet: urllib
-    hat das Ziel dann bereits angesprochen. Der Handler lehnt eine unsichere
-    Weiterleitung deshalb schon beim Folgen ab.
+    hat das Ziel dann bereits angesprochen. Der Handler lehnt deshalb
+    unsichere Ziele schon beim Folgen ab und nimmt Zugangs-Header mit,
+    sobald der Ursprung (Schema, Host, Port) wechselt.
     """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         target = urlsplit(str(newurl))
-        if target.scheme.casefold() != "https" or not target.hostname:
+        try:
+            target_origin = _origin(target)
+        except ValueError:
+            target_origin = None
+        if (target_origin is None or target.scheme.casefold() != "https"
+                or not target.hostname):
             # Der abgelehnte Antwort-Stream wird nicht mehr gebraucht und
             # sonst erst vom Garbage Collector geschlossen.
             if fp is not None:
                 fp.close()
             raise TolinoApiError(
-                "Der Download wurde auf eine unsichere URL umgeleitet.",
+                "Der Aufruf wurde auf eine unsichere URL umgeleitet.",
                 code="N02",
-                short="tolino hat einen unsicheren Download-Link geliefert.")
-        return HTTPRedirectHandler.redirect_request(
+                short="tolino hat einen unsicheren Link geliefert.")
+        followed = HTTPRedirectHandler.redirect_request(
             self, req, fp, code, msg, headers, newurl)
+        try:
+            source_origin = _origin(urlsplit(str(req.full_url)))
+        except ValueError:
+            source_origin = None
+        if followed is not None and source_origin != target_origin:
+            # urllib kopiert normale Header mit; fremde Ziele bekommen
+            # deshalb weder Zugang noch Geraetekennung. Ein signierter
+            # CDN-Link funktioniert auch ohne sie.
+            for collection in (followed.headers, followed.unredirected_hdrs):
+                for name in list(collection):
+                    if name.casefold() in _CREDENTIAL_HEADERS:
+                        del collection[name]
+        return followed
 
 
-_DOWNLOAD_OPENER = build_opener(_SafeRedirects())
+# Ein Opener fuer Download und API; der Alias bleibt die Patchstelle der
+# Download-Tests.
+_OPENER = build_opener(_SafeRedirects())
+_DOWNLOAD_OPENER = _OPENER
 
 
 def _raise_transport_error(exc, secrets):
@@ -528,7 +564,8 @@ class TolinoClient:
                                               authenticated, content_type,
                                               _extra_headers)
                 try:
-                    with urlopen(request, timeout=self.timeout) as response:
+                    with _OPENER.open(request,
+                                      timeout=self.timeout) as response:
                         self.last_error_text = None
                         raw = response.read()
                 except HTTPError as exc:

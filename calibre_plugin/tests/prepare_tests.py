@@ -5,6 +5,7 @@ Kontospeicherung laufen im Produktivcode.
 """
 
 from .. import config
+from ..comparison import compare_inventory
 from ..errors import TolinoAuthError, TolinoError
 from ..run_context import RunContext
 from ._support import (OTHER, UUID, PreferencesCase, break_settings,
@@ -82,6 +83,20 @@ class ComparisonTests(PrepareCase):
         stored = config.account_by_name("A")["state"]
         self.assertEqual("d1", stored[UUID]["tolino_id"])
         self.assertEqual(1, stored[UUID]["calibre_id"])
+
+    def test_a_rebuilt_library_refreshes_the_stored_calibre_number(self):
+        """Die Calibre-Nummer darf nicht am alten Buch haengen bleiben."""
+        state = {UUID: {"tolino_id": "d1", "calibre_id": 7}}
+        compare_inventory({1: dict(BOOK)}, state, [dict(CLOUD)], ["EPUB"])
+        self.assertEqual(1, state[UUID]["calibre_id"])
+
+    def test_a_multi_author_book_stays_conservative(self):
+        """Calibre-Liste gegen einen tolino-Autor bleibt «Zu prüfen»."""
+        book = dict(BOOK, authors="Frank Schätzing, Autor Zwei", isbn="")
+        cloud = dict(CLOUD, isbn="")
+        rows = compare_inventory({1: book}, {}, [cloud], ["EPUB"])
+        self.assertEqual("review", rows[0]["status"])
+        self.assertEqual("title_only", rows[0]["match_reason"])
 
     def test_a_failed_inventory_is_not_an_empty_cloud_library(self):
         config.save_account("A", {"refresh_token": "tok-A"})

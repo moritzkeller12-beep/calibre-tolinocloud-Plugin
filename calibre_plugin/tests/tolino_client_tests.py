@@ -707,6 +707,70 @@ class RedirectTests(unittest.TestCase):
         self.assertEqual("https://cdn.example.test/neu.epub",
                          followed.full_url)
 
+    def credentialed_request(self):
+        return Request("https://bosh.pageplace.de/bosh/rest/sync-data",
+                       headers={"t_auth_token": "acc", "hardware_id": "hw",
+                                "reseller_id": "1", "client_type": "web"})
+
+    def test_a_redirect_to_the_same_host_keeps_the_credentials(self):
+        followed = self.handler().redirect_request(
+            self.credentialed_request(), None, 302, {}, {},
+            "https://bosh.pageplace.de/bosh/rest/neu")
+        headers = {name.casefold(): value
+                   for name, value in followed.headers.items()}
+        self.assertEqual("acc", headers.get("t_auth_token"))
+        self.assertEqual("hw", headers.get("hardware_id"))
+
+    def test_a_redirect_to_another_host_drops_the_credentials(self):
+        followed = self.handler().redirect_request(
+            self.credentialed_request(), None, 302, {}, {},
+            "https://cdn.example.test/bosh/rest/neu")
+        headers = {name.casefold(): value
+                   for name, value in followed.headers.items()}
+        for name in ("t_auth_token", "hardware_id", "reseller_id"):
+            self.assertNotIn(name, headers)
+        self.assertEqual("web", headers.get("client_type"))
+
+    def test_an_explicit_default_port_is_the_same_origin(self):
+        followed = self.handler().redirect_request(
+            self.credentialed_request(), None, 302, {}, {},
+            "https://bosh.pageplace.de:443/bosh/rest/neu")
+        headers = {name.casefold(): value
+                   for name, value in followed.headers.items()}
+        self.assertEqual("acc", headers.get("t_auth_token"))
+
+    def test_another_port_is_another_origin(self):
+        followed = self.handler().redirect_request(
+            self.credentialed_request(), None, 302, {}, {},
+            "https://bosh.pageplace.de:8443/bosh/rest/neu")
+        headers = {name.casefold(): value
+                   for name, value in followed.headers.items()}
+        self.assertNotIn("t_auth_token", headers)
+
+    def test_a_malformed_port_is_refused(self):
+        response = types.SimpleNamespace(closed=False)
+        response.close = lambda: setattr(response, "closed", True)
+        with self.assertRaises(TolinoApiError) as caught:
+            self.handler().redirect_request(
+                self.credentialed_request(), response, 302, {}, {},
+                "https://bosh.pageplace.de:abc/bosh/rest/neu")
+        self.assertEqual("N02", caught.exception.code)
+        self.assertTrue(response.closed)
+
+    def test_an_api_redirect_to_plain_http_is_refused(self):
+        """Auch die BOSH-Aufrufe folgen nur ueber den sicheren Handler."""
+        def responder(method, path, headers, payload):
+            return 302, {"Location": "http://example.invalid/unsicher"}, b""
+
+        with LocalHTTP(responder) as server, local_tolino_endpoints(
+                server.origin):
+            client = TolinoClient(1, HARDWARE, refresh="start")
+            client.access, client.expires_at = "acc", time.time() + 60
+            with self.assertRaises(TolinoApiError) as caught:
+                client._request(tolino_module.BASE_URL + "/inventory/delta")
+        self.assertEqual("N02", caught.exception.code)
+        self.assertEqual(1, len(server.requests))
+
     def test_a_plain_http_target_is_refused(self):
         response = types.SimpleNamespace(closed=False)
         response.close = lambda: setattr(response, "closed", True)

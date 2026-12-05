@@ -7,6 +7,7 @@ Tausch im Konto steht und was bei Ablehnung oder belegtem Lock passiert.
 import contextlib
 import json
 import os
+import threading
 import time
 from urllib.parse import parse_qs
 
@@ -138,8 +139,8 @@ class LoginTests(VaultCase):
         self.assertEqual("acc-gut", client.access)
         self.assertEqual([], server.server.requests)
 
-    def test_login_and_relogin_hold_the_process_lock_during_the_exchange(self):
-        """Der Netzaufruf laeuft unter derselben Dateisperre wie das Speichern."""
+    def test_login_and_relogin_hold_the_file_lock_during_the_exchange(self):
+        """Der Netzaufruf haelt dieselbe Dateisperre wie das Speichern."""
         try:
             import fcntl
         except ImportError:
@@ -165,6 +166,82 @@ class LoginTests(VaultCase):
             TOKEN_VAULT.relogin(client)
         self.assertEqual(2, len(server.server.requests))
         self.assertEqual(["locked", "locked"], probes)
+
+    def test_a_settings_read_is_not_blocked_during_the_exchange(self):
+        """Status und Kontouebersicht bleiben waehrend des Netzes bedienbar."""
+        reads = []
+
+        class ReadProbeServer(TokenServer):
+            def respond(inner, method, path, headers, payload):
+                done = threading.Event()
+
+                def read():
+                    config.settings()
+                    done.set()
+
+                threading.Thread(target=read, daemon=True).start()
+                reads.append(done.wait(2))
+                return super().respond(method, path, headers, payload)
+
+        server = ReadProbeServer()
+        config.save_account("A", {"refresh_token": "start",
+                                  "hardware_id": "hw"})
+        with self.vault(server):
+            client = TOKEN_VAULT.login("A")
+            TOKEN_VAULT.relogin(client)
+        self.assertEqual([True, True], reads)
+
+    def test_a_writer_waits_for_the_exchange_while_a_reader_passes(self):
+        """Datei-Lock haelt den Schreiber, der Prozess-Lock den Leser nicht."""
+        inside, release = threading.Event(), threading.Event()
+        results = {}
+
+        class BlockingServer(TokenServer):
+            def respond(inner, method, path, headers, payload):
+                inside.set()
+                release.wait(5)
+                return super().respond(method, path, headers, payload)
+
+        def login():
+            try:
+                results["login"] = TOKEN_VAULT.login("A").refresh
+            except Exception as exc:
+                results["error"] = exc
+
+        attempted = threading.Event()
+
+        def write():
+            attempted.set()
+            results["write"] = config.save_refresh_token("A", "parallel")
+
+        server = BlockingServer()
+        config.save_account("A", {"refresh_token": "start",
+                                  "hardware_id": "hw"})
+        # Daemon-Threads: ein echter Deadlock darf den Testlauf nicht haengen.
+        login_thread = threading.Thread(target=login, daemon=True)
+        with self.vault(server):
+            login_thread.start()
+            self.assertTrue(inside.wait(5))
+            writer = threading.Thread(target=write, daemon=True)
+            writer.start()
+            self.assertTrue(attempted.wait(1))
+            # Auch der Leser laeuft mit Frist: eine Regression soll den
+            # Test scheitern lassen, nicht den Lauf blockieren.
+            read_done = threading.Event()
+
+            def read():
+                config.settings()
+                read_done.set()
+
+            threading.Thread(target=read, daemon=True).start()
+            self.assertTrue(read_done.wait(1))
+            self.assertTrue(writer.is_alive())
+            release.set()
+            login_thread.join(5)
+            writer.join(5)
+        self.assertNotIn("error", results)
+        self.assertEqual("rot-1", results["login"])
+        self.assertTrue(results["write"])
 
     def test_a_rejected_token_is_retried_with_a_newer_stored_one(self):
         # Der Vault haengt dem Client den einen Lesepfad an. Hier vergisst

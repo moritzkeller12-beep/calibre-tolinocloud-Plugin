@@ -11,7 +11,7 @@ import time
 from .config import (account_secrets, account_tokens,
                      clear_refresh_token_if_unchanged, save_access_token,
                      save_hardware_id, save_refresh_token, settings,
-                     settings_write_lock, settings_writable)
+                     settings_writable, token_rotation_lock)
 from .errors import SETTINGS_WRITE_DETAIL
 from .jwt import lifetime_seconds
 from .tolino import (BUSY_MESSAGE, RELOGIN, TolinoAuthError, TolinoClient,
@@ -59,12 +59,14 @@ class TokenVault:
               force=False):
         """Login-Client; der Shop steht im Konto (``partner_id`` nur als Ersatz).
 
-        Der Lock gilt fuer Lesen, Tausch und Speichern der Rotation -- auch
-        fuer eine zweite Calibre-Instanz. Ein noch gueltiger Access-Token
-        beendet den Aufruf, ohne die Einstellungen zu brauchen; ``force``
-        erzwingt dagegen den Tausch des Refresh-Tokens (Keep-alive).
+        Vault- und Dateisperre halten Tausch und Speichern zusammen -- auch
+        gegenueber einer zweiten Calibre-Instanz. Der Prozess-Lock bleibt
+        frei, damit Lesezugriffe der Oberflaeche waehrend des Netzaufrufs
+        nicht warten. Ein noch gueltiger Access-Token beendet den Aufruf,
+        ohne die Einstellungen zu brauchen; ``force`` erzwingt dagegen den
+        Tausch des Refresh-Tokens (Keep-alive).
         """
-        with self._held_lock(lock_timeout), settings_write_lock():
+        with self._held_lock(lock_timeout), token_rotation_lock():
             values = self._stored_credentials(account_name)
             client = TolinoClient(
                 partner_id or values["partner_id"], values["hardware_id"],
@@ -146,7 +148,7 @@ class TokenVault:
         besser kurz, statt mit S91 fatal abzubrechen. Derselbe Lock gilt fuer
         die zweite Calibre-Instanz.
         """
-        with self._held_lock(timeout), settings_write_lock():
+        with self._held_lock(timeout), token_rotation_lock():
             values = self._stored_credentials(client.account_name)
             if values["partner_id"] != client.partner_id:
                 # Der gespeicherte Token gilt fuer den Buchhaendler des

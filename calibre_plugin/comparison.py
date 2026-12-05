@@ -423,7 +423,10 @@ def _remember_tolino_match(state, book_uuid, book_id, tolino_id):
     if previous and previous != str(tolino_id):
         reset_copy_state(entry)
     entry["tolino_id"] = tolino_id
-    entry.setdefault("calibre_id", book_id)
+    # Die Calibre-Nummer darf sich aendern (Bibliothek neu aufgebaut);
+    # ein setdefault liesse die alte stehen und das Loeschen leerte ein
+    # fremdes Buch.
+    entry["calibre_id"] = book_id
 
 
 def _local_comparison_row(book_id, metadata, remote, state, reserved,

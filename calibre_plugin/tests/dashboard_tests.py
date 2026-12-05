@@ -110,6 +110,38 @@ class PersistTests(OrchestrationCase):
         self.assertEqual(["tolino-IDs"], failures)
         self.assertTrue(dashboard.finished)
 
+    def test_the_written_rows_are_redrawn_once(self):
+        """Ohne Neuzeichnen zeigen die tolino-Spalten den alten Stand."""
+        worker = self.worker()
+        self.stored_ids()
+        # Alle drei Quellen zaehlen; None ist keine Zeile in der Ansicht.
+        worker.updates = [(1, "neu-1"), (2, ""), (None, "")]
+        worker.read_updates = [(1, True), (2, False)]
+        database = full_database()
+        dashboard = self.dashboard(worker, database)
+        refreshed = []
+        dashboard.gui.library_view = types.SimpleNamespace(
+            model=lambda: types.SimpleNamespace(refresh_ids=refreshed.append))
+        failures = self.ui.sync_results.persist_sync_result(
+            dashboard, worker.updates)
+        self.assertEqual([], failures)
+        self.assertEqual([(1, 2)], refreshed)
+
+    def test_a_failing_redraw_does_not_fail_the_sync(self):
+        """Das Neuzeichnen ist beste Bemuehung; die Spalten sind geschrieben."""
+        worker = self.worker()
+        self.stored_ids()
+        dashboard = self.dashboard(worker, full_database())
+
+        def broken(_book_ids):
+            raise RuntimeError("Ansicht weg")
+
+        dashboard.gui.library_view = types.SimpleNamespace(
+            model=lambda: types.SimpleNamespace(refresh_ids=broken))
+        failures = self.ui.sync_results.persist_sync_result(
+            dashboard, worker.updates)
+        self.assertEqual([], failures)
+
     def test_a_late_result_keeps_the_finished_worker(self):
         """closeEvent leert `worker`; das Ergebnis des Laufs zaehlt trotzdem."""
         worker = self.worker()

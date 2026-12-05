@@ -128,8 +128,27 @@ def _settings_file_lock():
 
 @contextlib.contextmanager
 def settings_write_lock():
-    """Keep cooperating settings writers out until a rotation is saved."""
-    with _SETTINGS_LOCK, _settings_file_lock():
+    """Keep cooperating settings writers out until a rotation is saved.
+
+    Reihenfolge: erst Datei-, dann Prozess-Lock. Leser nehmen nur den
+    Prozess-Lock und warten deshalb nie auf einen Netzaustausch.
+    """
+    with _settings_file_lock(), _SETTINGS_LOCK:
+        yield
+
+
+@contextlib.contextmanager
+def token_rotation_lock():
+    """Dateisperre fuer einen Token-Tausch -- ohne den Prozess-Lock.
+
+    Ein Tausch laeuft im Netz und kann dutzende Sekunden dauern. Der
+    Prozess-Lock ueber diese Zeit wuerde jeden Lesezugriff im GUI-Thread
+    (Status, Konto-Uebersicht) blockieren. Die Sperrdatei genuegt, um eine
+    zweite Calibre-Instanz vom gleichzeitigen Einloesen desselben
+    Einmal-Tokens abzuhalten. Schreibvorgaenge nehmen zuerst die Datei-,
+    dann die Prozess-Sperre und warten damit, bis der Tausch fertig ist.
+    """
+    with _settings_file_lock():
         yield
 
 
@@ -256,13 +275,12 @@ def _active_name(accounts):
 def settings_writable():
     """True nur, wenn eine Rotation jetzt gespeichert werden koennte.
 
-    Geprueft wird unter demselben Lock, den `settings_write_lock()` fuer den
-    Tausch haelt: die Sperrdatei muss erwerbbar sein und die Einstellungsdatei
-    lesbar und beschreibbar. So ist die Pruefung kein unabhaengiges
-    Versprechen ueber einen spaeteren Zugriff.
+    Geprueft wird unter dem Schreib-Lock: die Sperrdatei muss erwerbbar sein
+    und die Einstellungsdatei lesbar und beschreibbar. So ist die Pruefung
+    kein unabhaengiges Versprechen ueber einen spaeteren Zugriff.
     """
     try:
-        with _SETTINGS_LOCK, _settings_file_lock():
+        with settings_write_lock():
             path = getattr(PREFERENCES, "file_path", None)
             if not path or not _reload():
                 return False
@@ -306,7 +324,7 @@ def _write_account(name, values, *, active=_UNSET, preferred_formats=None,
     Aufrufer, die den Stand selbst gelesen und zusammengefuehrt haben.
     Laden und Commit laufen unter beiden Sperren.
     """
-    with _SETTINGS_LOCK, _settings_file_lock():
+    with settings_write_lock():
         name = str(name or "").strip()
         if not name or not isinstance(values, dict):
             return False
@@ -452,7 +470,7 @@ def save_state(account_name, state, base):
     werden deshalb nur geaenderte Felder. Ein hier entfernter Eintrag oder
     ein entferntes Feld verschwindet auch dann, wenn `base` es noch nennt.
     """
-    with _SETTINGS_LOCK, _settings_file_lock():
+    with settings_write_lock():
         if not _reload():
             return False
         source = _account_record(account_name)
@@ -511,7 +529,7 @@ def _update_account(name, values, allow_virtual_default=True):
 
 def set_active_account(name):
     """Switch the active account without touching any stored values."""
-    with _SETTINGS_LOCK, _settings_file_lock():
+    with settings_write_lock():
         # Wie bei jedem Schreiben: erst den fremden Stand laden, sonst
         # schreibt der eigene Cache fremde Token weg.
         if not _reload():
@@ -601,7 +619,7 @@ def clear_refresh_token_if_unchanged(account_name, rejected_token):
     rejected = str(rejected_token or "").strip()
     # Vergleich und Loeschen unter beiden Sperren: sonst kann dazwischen genau
     # die Rotation stattfinden, die geschuetzt werden soll -- auch extern.
-    with _SETTINGS_LOCK, _settings_file_lock():
+    with settings_write_lock():
         current = str(account_summary(account_name).get(
             "refresh_token") or "").strip()
         if rejected and current and current != rejected:
@@ -629,7 +647,7 @@ def account_secrets(account_name):
 
 def remove_account(name):
     """Remove one saved account and select a remaining account."""
-    with _SETTINGS_LOCK, _settings_file_lock():
+    with settings_write_lock():
         if not _reload():
             return False
         raw = PREFERENCES.get("accounts", None)
