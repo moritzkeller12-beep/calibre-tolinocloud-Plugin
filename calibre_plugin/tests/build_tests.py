@@ -30,6 +30,17 @@ class PluginArchiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             archive_path = Path(directory) / "plugin.zip"
             build_plugin(archive_path)
+            committed = ROOT / "tolino_cloud_sync.zip"
+            if committed.is_file():
+                # Inhalt statt Bytes: die Kompression darf sich zwischen
+                # zlib-Versionen der CI-Rechner unterscheiden.
+                with zipfile.ZipFile(committed) as stale, \
+                        zipfile.ZipFile(archive_path) as fresh:
+                    self.assertEqual(fresh.namelist(), stale.namelist())
+                    for name in FILES:
+                        self.assertEqual(
+                            fresh.read(name), stale.read(name),
+                            "tolino_cloud_sync.zip: " + name)
             with zipfile.ZipFile(archive_path) as archive:
                 self.assertEqual(set(FILES), set(archive.namelist()))
                 self.assertEqual(b"", archive.read(MARKER))

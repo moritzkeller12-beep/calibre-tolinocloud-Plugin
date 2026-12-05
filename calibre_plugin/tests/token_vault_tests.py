@@ -191,8 +191,8 @@ class LoginTests(VaultCase):
             TOKEN_VAULT.relogin(client)
         self.assertEqual([True, True], reads)
 
-    def test_a_writer_passes_during_the_exchange(self):
-        """Der Tausch haelt nur die Rotationssperre, nicht die Einstellungen."""
+    def start_blocking_login(self):
+        """Login gegen einen Server, der im Tausch auf ``release`` wartet."""
         inside, release = threading.Event(), threading.Event()
         results = {}
 
@@ -208,42 +208,39 @@ class LoginTests(VaultCase):
             except Exception as exc:
                 results["error"] = exc
 
-        server = BlockingServer()
         config.save_account("A", {"refresh_token": "start",
                                   "hardware_id": "hw"})
-        # Daemon-Threads: ein echter Deadlock darf den Testlauf nicht haengen.
-        login_thread = threading.Thread(target=login, daemon=True)
+        thread = threading.Thread(target=login, daemon=True)
+        return BlockingServer(), thread, inside, release, results
+
+    def test_a_writer_passes_during_the_exchange(self):
+        """Der Tausch haelt nur die Rotationssperre, nicht die Einstellungen."""
+        server, login_thread, inside, release, results = (
+            self.start_blocking_login())
+        written = threading.Event()
+
+        def write():
+            results["hardware"] = config.save_hardware_id("A", "hw-2")
+            written.set()
+
         with self.vault(server):
             login_thread.start()
             self.assertTrue(inside.wait(5))
-            self.assertTrue(config.save_hardware_id("A", "hw-2"))
+            # Mit der alten gemeinsamen Sperre hinge dieser Thread bis zum
+            # Ende des Tauschs; die Frist macht das zum Fehlschlag.
+            threading.Thread(target=write, daemon=True).start()
+            self.assertTrue(written.wait(1))
             release.set()
             login_thread.join(5)
         self.assertNotIn("error", results)
         self.assertEqual("rot-1", results["login"])
+        self.assertTrue(results["hardware"])
         self.assertEqual("hw-2", config.account_summary("A")["hardware_id"])
 
     def test_a_late_rotation_does_not_overwrite_a_newer_token(self):
         """Abmelden oder neuer Login waehrend des Tauschs gewinnt."""
-        inside, release = threading.Event(), threading.Event()
-        results = {}
-
-        class BlockingServer(TokenServer):
-            def respond(inner, method, path, headers, payload):
-                inside.set()
-                release.wait(5)
-                return super().respond(method, path, headers, payload)
-
-        def login():
-            try:
-                results["login"] = TOKEN_VAULT.login("A").refresh
-            except Exception as exc:
-                results["error"] = exc
-
-        server = BlockingServer()
-        config.save_account("A", {"refresh_token": "start",
-                                  "hardware_id": "hw"})
-        login_thread = threading.Thread(target=login, daemon=True)
+        server, login_thread, inside, release, results = (
+            self.start_blocking_login())
         with self.vault(server):
             login_thread.start()
             self.assertTrue(inside.wait(5))
@@ -253,6 +250,8 @@ class LoginTests(VaultCase):
         self.assertIsInstance(results.get("error"), TolinoAuthError)
         self.assertEqual("parallel",
                          config.account_summary("A")["refresh_token"])
+        # Der abgelehnte Tausch hat auch keinen Access-Token hinterlassen.
+        self.assertEqual("", config.account_tokens("A")["access_token"])
 
     def test_a_rejected_token_is_retried_with_a_newer_stored_one(self):
         # Der Vault haengt dem Client den einen Lesepfad an. Hier vergisst
