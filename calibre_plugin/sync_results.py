@@ -95,11 +95,11 @@ def write_reading_updates(dashboard, read_updates, progress_updates,
 def mirror_account_reading(dashboard, account_name=None):
     """Gespeicherte tolino-IDs und Lesewerte des Kontos in Calibre spiegeln.
 
-    Der Konto-State ist die einzige Quelle: eine gespeicherte ID erreicht die
-    Spalte auch ohne abgeschlossenen Lauf, ein beim Schliessen abgebrochener
-    Upload wird beim naechsten Oeffnen nachgezogen. Loeschungen raeumt der
-    naechste Sync auf. Ohne eine dieser Spalten gibt es nichts zu schreiben:
-    die Bibliothek wird dann gar nicht erst gelesen.
+    Gesetzt werden nur IDs aus dem Konto-State: eine gespeicherte ID erreicht
+    die Spalte auch ohne abgeschlossenen Lauf, ein beim Schliessen
+    abgebrochener Upload wird beim naechsten Oeffnen nachgezogen. Eine
+    Zuordnung entfernt nur `persist_sync_result`; ohne eine dieser Spalten
+    gibt es nichts zu schreiben, die Bibliothek wird gar nicht erst gelesen.
     """
     try:
         columns = column_state(dashboard.gui.current_db)
@@ -199,7 +199,9 @@ def persist_sync_result(dialog, updates, worker=None):
 
     Den Konto-Zustand sichern die Worker selbst; hier laufen nur die
     Calibre-Schreibvorgänge, einzeln abgesichert: ein Fehler in einer Spalte
-    darf die anderen nicht blockieren. `worker` ist der Worker DIESES Laufs:
+    darf die anderen nicht blockieren. Anders als der additive Abgleich beim
+    Öffnen (`mirror_account_reading`) leert dieser Weg auch Zuordnungen.
+    `worker` ist der Worker DIESES Laufs:
     nach einem Thread-Timeout beim Schliessen ist `dialog.worker` schon leer.
     """
     worker = worker if worker is not None else getattr(dialog, "worker", None)

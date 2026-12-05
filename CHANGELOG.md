@@ -20,7 +20,7 @@
 - **Das Formatfeld versteht auch «EPUB PDF» und «EPUB; PDF».** Getrennt wird an Komma, Semikolon und Leerraum.
 - **Löschungen ohne UUID räumen den Zustand nicht mehr auf.** Eine reine tolino-Zeile ohne Buchzuordnung hinterlässt keinen leeren Schlüssel in der Einstellungsdatei.
 - **Ein `null`-Container macht den Vergleich nicht mehr unbrauchbar.** Liefert tolino neben einer gefüllten `edata`-Liste `"ebook": null`, gilt das als leere Liste; erst ohne jede Liste bleibt `null` ein Fehler.
-- **Neue tolino-IDs erreichen die Spalte auch ohne abgeschlossenen Lauf.** Beim Öffnen spiegelt das Plugin die im Konto gespeicherten IDs; ein beim Schliessen abgebrochener Upload wird damit beim nächsten Öffnen nachgezogen, ohne unveränderte Zeilen neu zu schreiben. Löschungen räumt weiterhin der nächste Sync auf.
+- **Neue tolino-IDs erreichen die Spalte auch ohne abgeschlossenen Lauf.** Beim Öffnen spiegelt das Plugin die im Konto gespeicherten IDs; ein beim Schliessen abgebrochener Upload wird damit beim nächsten Öffnen nachgezogen, ohne unveränderte Zeilen neu zu schreiben.
 - **Die Browser-Anmeldung tauscht den Token nur noch einmal.** Der Access-Token aus dem Anmelde-Tausch wird mitgespeichert, statt beim nächsten Zugriff sofort erneut zu rotieren.
 - **`tools/token_refresh.py` meldet Fehlschläge.** Das Skript endet mit Exit-Code 1, wenn die Einstellungen nicht speicherbar sind oder Konten abgelehnt wurden, und nennt beide Zahlen.
 - **Intern:** Die gitignorierten Live-Tests werden vom normalen Testlauf nicht mehr geladen.

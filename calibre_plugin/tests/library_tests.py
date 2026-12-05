@@ -135,6 +135,15 @@ class ColumnWriteTests(unittest.TestCase):
         self.assertEqual({"B": "t2"},
                          json.loads(database.api.values[(TOLINO_COLUMN, 1)]))
 
+    def test_a_book_that_no_longer_exists_is_not_written(self):
+        database = CalibreDatabase(
+            {TOLINO_COLUMN: {"datatype": "text"}}, dbpath=self.id(),
+            books=[1])
+        database.api.has_id = lambda book_id: book_id == 1
+        self.assertEqual(1, update_tolino_ids(
+            database, [(1, "t1"), (2, "t2")], "A"))
+        self.assertEqual({1}, set(database.api.writes[0][1]))
+
     def test_tolino_ids_need_a_column_and_an_account(self):
         database = CalibreDatabase(dbpath=self.id())
         self.assertEqual(0, update_tolino_ids(database, [(1, "t1")], "A"))

@@ -3,7 +3,11 @@
 Das Skript laeuft ausserhalb des Plugins (systemd, Cron); geprueft werden die
 Helfer und die Weitergabe des Exit-Codes, ohne Calibre zu starten.
 """
+import contextlib
+import io
 import os
+import shutil
+import sys
 import tempfile
 import types
 import unittest
@@ -67,14 +71,57 @@ class UnpackTests(unittest.TestCase):
 
 
 class RunnerTests(unittest.TestCase):
-    """Der Exit-Code des Runners erreicht den Aufrufer."""
+    """Der Runner im calibre-debug-Prozess meldet den Exit-Code."""
 
-    def run_main(self, returncode):
-        calls = []
+    def run_runner(self, rotated, failed):
+        """RUNNER gegen ein Paket-Doppel ausfuehren; Exit-Code zurueckgeben."""
+        root = Path(tempfile.mkdtemp(prefix="tolino-runner-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        package = root / token_refresh.PACKAGE
+        module = package / token_refresh.MODULE
+        module.mkdir(parents=True)
+        (package / "__init__.py").write_text("")
+        (module / "__init__.py").write_text("")
+        (module / "token_vault.py").write_text(
+            "class Vault:\n"
+            "    def keepalive_refresh(self, only_due=False):\n"
+            "        return %d, %d\n"
+            "TOKEN_VAULT = Vault()\n" % (rotated, failed))
+        # Jeder Lauf braucht ein frisches Paket: sonst gewinnt der Cache
+        # aus dem vorigen Test.
+        saved_modules = {name: value for name, value in sys.modules.items()
+                         if name == token_refresh.PACKAGE
+                         or name.startswith(token_refresh.PACKAGE + ".")}
+        saved_path = list(sys.path)
 
+        def restore():
+            for name in [name for name in sys.modules
+                         if name == token_refresh.PACKAGE
+                         or name.startswith(token_refresh.PACKAGE + ".")]:
+                del sys.modules[name]
+            sys.modules.update(saved_modules)
+            sys.path[:] = saved_path
+
+        self.addCleanup(restore)
+        for name in saved_modules:
+            del sys.modules[name]
+        code = token_refresh.RUNNER.format(root=str(root))
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            with self.assertRaises(SystemExit) as caught:
+                exec(compile(code, "<runner>", "exec"), {})
+        self.assertIn("%d Konto/Konten erneuert, %d fehlgeschlagen"
+                      % (rotated, failed), output.getvalue())
+        return caught.exception.code
+
+    def test_a_failed_rotation_exits_nonzero(self):
+        self.assertEqual(1, self.run_runner(0, 1))
+
+    def test_a_successful_round_exits_zero(self):
+        self.assertEqual(0, self.run_runner(2, 0))
+
+    def test_main_returns_the_runner_exit_code(self):
         def run(command, env, check):
-            calls.append(command)
-            return types.SimpleNamespace(returncode=returncode)
+            return types.SimpleNamespace(returncode=1)
 
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(token_refresh.shutil, "which",
@@ -84,14 +131,4 @@ class RunnerTests(unittest.TestCase):
                 patch.object(token_refresh, "unpack",
                              return_value=Path(directory)), \
                 patch.object(token_refresh.subprocess, "run", run):
-            self.assertEqual(returncode, token_refresh.main([]))
-        return calls[0][-1]
-
-    def test_a_failed_rotation_is_reported(self):
-        code = self.run_main(1)
-        self.assertIn("rotated, failed =", code)
-        self.assertIn("sys.exit(1 if failed else 0)", code)
-
-    def test_a_successful_rotation_keeps_zero(self):
-        code = self.run_main(0)
-        self.assertIn("%d Konto/Konten erneuert", code)
+            self.assertEqual(1, token_refresh.main([]))
