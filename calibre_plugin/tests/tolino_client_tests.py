@@ -9,6 +9,7 @@ falsche Daten in die Cloud schreiben.
 import contextlib
 import json
 import time
+from http.client import IncompleteRead
 import types
 import unittest
 from unittest.mock import patch
@@ -163,6 +164,24 @@ class ErrorTextTests(unittest.TestCase):
         with served(token_server(body=body)) as (client, server):
             with self.assertRaises(TolinoAuthError):
                 client.login()
+
+    def test_truncated_responses_are_tolino_errors(self):
+        """IncompleteRead ist HTTPException -- auch im Fehlerkoerper."""
+        for status, code in ((200, "N01"), (500, "N03")):
+            with self.subTest(status=status):
+                with truncated_response_server(status) as origin:
+                    client = TolinoClient(1, HARDWARE, refresh="start")
+                    with self.assertRaises(TolinoApiError) as caught:
+                        client._request(origin + "/api", authenticated=False)
+                self.assertEqual(code, caught.exception.code)
+
+
+@contextlib.contextmanager
+def truncated_response_server(status=200):
+    """Server, der weniger Body schickt als seine Content-Length verspricht."""
+    with LocalHTTP(lambda *_args: (status, {}, b"{}"),
+                   content_length=100) as server:
+        yield server.origin
 
 
 def json_reply(payload):
@@ -685,6 +704,23 @@ class DownloadContentTests(unittest.TestCase):
                 client.download("d1")
         self.assertEqual("N02", caught.exception.code)
         self.assertIn("keine EPUB- oder PDF-Datei", caught.exception.short)
+
+    def test_a_truncated_content_response_is_a_network_error(self):
+        """Auch der Inhalt kann mitten in der Antwort abbrechen."""
+        backend = download_backend("https://cdn.pageplace.de/buch.epub")
+
+        class TruncatedResponse(FakeResponse):
+            def read(self):
+                raise IncompleteRead(b"PK", 100)
+
+        opener = types.SimpleNamespace(
+            open=lambda *_args, **_kwargs: TruncatedResponse(b""))
+        with write_client(backend) as client, patch(
+                "calibre_plugin.tolino._DOWNLOAD_OPENER", opener):
+            with self.assertRaises(TolinoApiError) as caught:
+                client.download("d1")
+        self.assertEqual("N01", caught.exception.code)
+        self.assertIn("Verbindung", caught.exception.short)
 
     def test_a_foreign_cdn_gets_no_credentials(self):
         backend = download_backend("https://cdn.example.test/buch.epub")

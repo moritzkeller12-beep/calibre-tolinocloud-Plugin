@@ -66,7 +66,7 @@ class TokenVault:
         ohne die Einstellungen zu brauchen; ``force`` erzwingt dagegen den
         Tausch des Refresh-Tokens (Keep-alive).
         """
-        with self._held_lock(lock_timeout), token_rotation_lock():
+        with self._held_lock(lock_timeout), self._rotation_lock():
             values = self._stored_credentials(account_name)
             client = TolinoClient(
                 partner_id or values["partner_id"], values["hardware_id"],
@@ -121,6 +121,15 @@ class TokenVault:
         finally:
             self._lock.release()
 
+    @contextlib.contextmanager
+    def _rotation_lock(self):
+        """Dateisperre; ein Timeout ist ein belegter Vault."""
+        try:
+            with token_rotation_lock():
+                yield
+        except TimeoutError as exc:
+            raise TolinoAuthError(BUSY_MESSAGE, code="S91") from exc
+
     @staticmethod
     def _stored_credentials(account_name):
         """Token und Geraete-ID des Kontos; leer heisst «nicht angemeldet»."""
@@ -148,7 +157,7 @@ class TokenVault:
         besser kurz, statt mit S91 fatal abzubrechen. Derselbe Lock gilt fuer
         die zweite Calibre-Instanz.
         """
-        with self._held_lock(timeout), token_rotation_lock():
+        with self._held_lock(timeout), self._rotation_lock():
             values = self._stored_credentials(client.account_name)
             if values["partner_id"] != client.partner_id:
                 # Der gespeicherte Token gilt fuer den Buchhaendler des

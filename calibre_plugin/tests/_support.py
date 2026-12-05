@@ -415,8 +415,9 @@ class LocalHTTP:
     `urlopen` zu patchen.
     """
 
-    def __init__(self, responder):
+    def __init__(self, responder, content_length=None):
         self.responder = responder
+        self.content_length = content_length
         self.requests = []
         self._server = None
         self._thread = None
@@ -446,9 +447,13 @@ class LocalHTTP:
                 self.send_response(status)
                 for key, value in (headers or {}).items():
                     self.send_header(key, value)
-                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Content-Length", str(
+                    outer.content_length
+                    if outer.content_length is not None else len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
+                if outer.content_length is not None:
+                    self.close_connection = True
 
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 

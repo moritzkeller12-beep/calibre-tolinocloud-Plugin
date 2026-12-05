@@ -1,4 +1,5 @@
 """Konten und Tokens: Trennung, Rotation und verspaetete Rueckmeldungen."""
+import errno
 import json
 import os
 import unittest
@@ -254,6 +255,23 @@ class ExternalChangeTests(PreferencesCase):
                 patch.dict("sys.modules", {"msvcrt": broken}):
             with self.assertRaises(OSError):
                 config._lock_handle(Mock())
+
+    @unittest.skipIf(os.name == "nt", "POSIX file lock")
+    def test_a_contended_file_lock_gives_up_after_the_timeout(self):
+        with patch("fcntl.flock",
+                   side_effect=BlockingIOError(errno.EAGAIN, "belegt")):
+            with self.assertRaises(TimeoutError):
+                config._lock_handle(Mock(), timeout=0)
+
+    def test_the_windows_lock_gives_up_after_the_timeout(self):
+        fake = type("BusyMsvcrt", (), {
+            "LK_NBLCK": 2,
+            "locking": Mock(side_effect=OSError(errno.EAGAIN, "belegt"))})
+        with patch("os.name", "nt"), \
+                patch.dict("sys.modules", {"msvcrt": fake}):
+            with self.assertRaises(TimeoutError):
+                config._lock_handle(Mock(), timeout=0)
+        self.assertEqual(1, fake.locking.call_count)
 
 
 class TokenTests(PreferencesCase):

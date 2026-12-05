@@ -1,6 +1,7 @@
 """Persistent settings and account state for tolino Cloud Sync."""
 import contextlib
 import copy
+import errno
 import json
 import os
 import threading
@@ -11,6 +12,7 @@ from calibre.utils.config import JSONConfig
 from .comparison import COPY_BOUND_FIELDS
 from .jwt import issued_at as _issued_at, lifetime_seconds as _lifetime
 
+# Der alte Name bleibt: eine Umbenennung ohne Migration verliert Konten.
 PREFERENCE_NAMESPACE = "plugins/Tolino Cloud Sync Lite"
 PREFERENCES = JSONConfig(PREFERENCE_NAMESPACE)
 DEFAULT_ACCOUNT_NAME = "default"
@@ -28,6 +30,8 @@ DEFAULT_ACCOUNT = {
 # Eine Quelle fuer Schluessel und Reihenfolge: kein zweiter Driftpunkt.
 ACCOUNT_KEYS = tuple(key for key in DEFAULT_ACCOUNT if key != "name")
 _SETTINGS_LOCK = threading.RLock()
+# GUI-Aufrufe warten nicht auf eine laufende Token-Rotation.
+LOCK_TIMEOUT = 5.0
 _UNSET = object()
 # Signatur des zuletzt gelesenen Stands:
 # (Pfad, mtime_ns, Groesse, Inode, ctime_ns).
@@ -52,30 +56,40 @@ def _restrict_permissions(path):
         pass
 
 
-def _lock_handle(handle):
-    """Advisory lock on the settings lock file, where the OS supports it.
+def _lock_handle(handle, timeout=None):
+    """Sperrt die Settings-Datei; nach ``timeout`` Sekunden mit TimeoutError.
 
-    Die Sperre endet mit dem Schliessen der Datei -- ein eigenes Entsperren
-    ist weder noetig noch plattformuebergreifend gleich. Ein Fehler beim
-    Sperren wird weitergegeben: ungesperrt zu schreiben koennte fremde Token
-    ueberschreiben. Fehlt der Sperrmechanismus ganz, bleibt es beim
+    Sperrfehler werden weitergegeben: ungesperrt zu schreiben koennte fremde
+    Token ueberschreiben. Fehlt der Sperrmechanismus ganz, bleibt es beim
     Prozess-Lock.
     """
+    if timeout is None:
+        timeout = LOCK_TIMEOUT
+    deadline = time.monotonic() + max(0.0, timeout)
     if os.name == "nt":
         import msvcrt
         handle.seek(0)
-        while True:  # LK_LOCK waere nach zehn Sekunden beendet
-            try:
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                return
-            except OSError as exc:
-                if (getattr(exc, "winerror", None) != 33
-                        and exc.errno not in (11, 13, 36)):
-                    raise
-                time.sleep(0.05)
+        lock = lambda: msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        busy = lambda exc: (
+            getattr(exc, "winerror", None) == 33
+            or exc.errno in (errno.EACCES, errno.EAGAIN, errno.EINTR, 36))
     else:
         import fcntl
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        lock = lambda: fcntl.flock(
+            handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        busy = lambda exc: exc.errno in (
+            errno.EACCES, errno.EAGAIN, errno.EINTR)
+    while True:
+        try:
+            lock()
+            return
+        except OSError as exc:
+            if not busy(exc):
+                raise
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    "Die Einstellungsdatei ist gesperrt.") from exc
+            time.sleep(0.05)
 
 
 @contextlib.contextmanager

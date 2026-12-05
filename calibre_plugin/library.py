@@ -274,7 +274,7 @@ def update_tolino_ids(database, updates, account_name=None):
 def normalize_formats(value):
     """Return canonical format names from Calibre string or iterable values."""
     if isinstance(value, str):
-        values = value.split(",")
+        values = re.split(r"[,;\s]+", value)
     elif isinstance(value, Iterable) and not isinstance(value, (bytes, bytearray)):
         values = value
     else:

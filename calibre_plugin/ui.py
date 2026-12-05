@@ -43,7 +43,11 @@ class TolinoSyncAction(InterfaceAction):
     def show_dashboard(self):
         from .ui_dashboard import SyncDashboard
         dialog = SyncDashboard(self.gui)
-        dialog.exec()
+        try:
+            dialog.exec()
+        finally:
+            # Sonst bleibt der Dialog samt Widgets als Kind bestehen.
+            dialog.deleteLater()
 
     def _toolbar_icon(self):
         """Load the plugin icon directly from the installed ZIP archive."""

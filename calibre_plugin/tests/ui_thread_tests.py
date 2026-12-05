@@ -154,6 +154,9 @@ class AuthWorkerTests(UiCase):
                     save_credentials=failure)
                 worker.run()
                 self.assertEqual("failed", events[0][0])
+                # Ein Speicher-/Sperrfehler ist eine Anmelde-Ablehnung, kein
+                # unerwarteter Fehler (E99) im Anmeldefenster.
+                self.assertIsInstance(events[0][1], TolinoAuthError)
                 self.assertNotIn("completed",
                                  [name for name, _value in events])
 

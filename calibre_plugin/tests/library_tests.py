@@ -11,11 +11,21 @@ import unittest
 from ..library import (CUSTOM_COLUMNS, DEFAULT_LIBRARY_SCOPE, TOLINO_COLUMN,
                        TOLINO_IGNORE_COLUMN, TOLINO_PROGRESS_COLUMN,
                        TOLINO_READ_COLUMN, column_state, create_custom_columns,
-                       library_scope, metadata_ignored, update_progress_status,
+                       library_scope, metadata_ignored, normalize_formats,
+                       update_progress_status,
                        update_read_status, update_tolino_ids)
 from ._support import CalibreDatabase
 
 ALL_LABELS = [spec[0] for spec in CUSTOM_COLUMNS]
+
+
+class FormatNormalizationTests(unittest.TestCase):
+    """Das Formatfeld trennt an Komma, Semikolon und Leerraum."""
+
+    def test_whitespace_and_semicolons_separate_formats(self):
+        for value in ("EPUB PDF", "EPUB; PDF", "EPUB, PDF", " .epub ; pdf "):
+            with self.subTest(value=value):
+                self.assertEqual(["EPUB", "PDF"], normalize_formats(value))
 
 
 class ColumnCreationTests(unittest.TestCase):

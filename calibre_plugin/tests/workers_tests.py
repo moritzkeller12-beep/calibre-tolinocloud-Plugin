@@ -287,6 +287,16 @@ class ReadingAndMetadataTests(WorkerCase):
 class DeleteTests(WorkerCase):
     """Loeschen: nur die ausgewaehlte Kopie, und nur was wirklich weg ist."""
 
+    def test_a_cloud_only_deletion_without_uuid_leaves_the_state_alone(self):
+        # Eine Zeile ohne UUID steht nur in tolino. Der leere Schluessel darf
+        # weder entfernt noch gespeichert werden.
+        state = {"": {"tolino_id": "d1", "calibre_id": 7}}
+        worker, _emitted = self.run_worker(
+            FakeClient(), state=state, removals=[("", "d1")])
+        self.assertEqual(1, worker.outcome["deleted"])
+        self.assertEqual(state, worker.state)
+        self.assertEqual([], worker.updates)
+
     def test_a_selected_cloud_copy_is_deleted_and_forgotten(self):
         state = {UUID: {"tolino_id": "d1", "calibre_id": 7}}
         client = FakeClient()

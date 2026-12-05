@@ -25,8 +25,14 @@ class BrowserLoginWorker(QObject):
                 progress=self.progress.emit)
             # Vor dem Signal speichern: das Dashboard darf vorher schliessen,
             # ohne dass der Single-Use-Token verloren geht; ``False`` = Fehler.
-            if save_credentials(self.account_name, refresh, hardware,
-                                partner_id) is False:
+            try:
+                stored = save_credentials(self.account_name, refresh, hardware,
+                                          partner_id)
+            except OSError:
+                # Auch eine belegte Dateisperre ist ein Speicherfehler, kein
+                # unerwarteter E99-Fehler im Anmeldefenster.
+                stored = False
+            if stored is False:
                 raise TolinoAuthError(
                     "Die Anmeldung konnte nicht gespeichert werden. " + RELOGIN,
                     code="A01",

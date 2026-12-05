@@ -326,10 +326,10 @@ class SyncWorker(_CancellableWorker):
             if not ok:
                 self._advance()
                 continue
-            entry = self.state.get(book_uuid)
+            entry = self.state.get(book_uuid) if book_uuid else None
             recorded = (str(entry.get("tolino_id") or "")
                         if isinstance(entry, dict) else "")
-            if not recorded or recorded == str(tolino_id):
+            if book_uuid and (not recorded or recorded == str(tolino_id)):
                 if isinstance(entry, dict) and entry.get("calibre_id") is not None:
                     self.updates.append((entry.get("calibre_id"), ""))
                 self.state.pop(book_uuid, None)

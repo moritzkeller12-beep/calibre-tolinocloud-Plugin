@@ -549,6 +549,37 @@ class DestructiveSelectionTests(UiCase):
                             for row in dialog.rows))
 
 
+class DashboardLifecycleTests(UiCase):
+    """Ein geschlossenes Dashboard bleibt nicht als Kind des Hauptfensters."""
+
+    def test_the_dashboard_is_always_deleted(self):
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                dialogs = []
+
+                class FakeDialog:
+                    def __init__(self, _parent):
+                        dialogs.append(self)
+
+                    def exec(self):
+                        if fail:
+                            raise RuntimeError("kaputt")
+
+                    def deleteLater(self):
+                        self.deleted = True
+
+                action = object.__new__(self.ui.TolinoSyncAction)
+                action.gui = object()
+                with patch.object(self.ui.dashboard, "SyncDashboard",
+                                  FakeDialog):
+                    if fail:
+                        with self.assertRaises(RuntimeError):
+                            action.show_dashboard()
+                    else:
+                        action.show_dashboard()
+                self.assertTrue(dialogs[0].deleted)
+
+
 class DownloadSaveTests(unittest.TestCase):
     """Eine Cloud-Antwort wird nur als echte EPUB-/PDF-Datei gespeichert."""
 

@@ -8,6 +8,7 @@ import threading
 import time
 import traceback
 import uuid
+from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlencode, quote as _url_quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -573,13 +574,16 @@ class TolinoClient:
                     # leaks the socket until the garbage collector runs.
                     try:
                         raw_detail = exc.read().decode("utf-8", "replace")
+                    except (OSError, HTTPException):
+                        # Der Fehlerkoerper kann selbst abbrechen.
+                        raw_detail = ""
                     finally:
                         exc.close()
                     # Kehrt nur zurück, wenn ein weiterer Versuch erlaubt ist.
                     self._handle_http_error(exc, raw_detail,
                                             url, authenticated, retry)
                     continue
-                except OSError as exc:
+                except (OSError, HTTPException) as exc:
                     _raise_transport_error(exc, (self.refresh, self.access))
                 data = _decode_json(raw)
                 # Nur ein AUTHENTIFIZIERTER Aufruf bestaetigt die uebernommene
@@ -960,7 +964,9 @@ class TolinoClient:
             with _DOWNLOAD_OPENER.open(request,
                                        timeout=self.timeout) as response:
                 content = response.read()
-        except OSError as exc:
+        except (OSError, HTTPException) as exc:
+            if isinstance(exc, HTTPException):
+                _raise_transport_error(exc, (self.refresh, self.access))
             if isinstance(exc, HTTPError):
                 exc.close()
             raise TolinoApiError("Download von Tolino fehlgeschlagen: %s" %
