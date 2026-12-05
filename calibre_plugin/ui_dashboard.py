@@ -10,7 +10,7 @@ from .token_vault import TOKEN_VAULT
 from .config import (PREFERRED_FORMATS, account_by_name, account_summary,
                      load_state, remove_account as remove_saved_account,
                      save_account, save_credentials, set_active_account,
-                     settings, settings_write_budget)
+                     settings)
 from .run_context import RunContext
 from .library import (TOLINO_IGNORE_COLUMN, bool_column_available,
                       column_state, library_scope, normalize_formats)
@@ -30,17 +30,6 @@ from .ui_dashboard_parts import (DashboardParts, _ask, confirm_deletions,
                                  report_skipped_uploads)
 from .ui_dialogs import InventoryDialog
 from .ui_workers import LocalMetadataWorker, PrepareWorker, SyncWorker
-
-
-def _settings_change(operation, *args, **kwargs):
-    """Einstellungsaenderung im GUI-Thread: Sperr-Timeout wird zum Fehlschlag."""
-    try:
-        with settings_write_budget():
-            return operation(*args, **kwargs)
-    except TimeoutError as exc:
-        log_warning("Einstellungen nicht gespeichert: %s"
-                    % sanitize_error(exc))
-        return False
 
 
 # Statuszeile nach einem abgelehnten Zugang (A01/B01/B02).
@@ -93,9 +82,8 @@ class SyncDashboard(DashboardParts, QDialog):
             values.pop("hardware_id", None)
         # ``False`` statt Ausnahme: der Speicher ist unlesbar oder das Konto
         # fehlt. Ein Aufrufer, der den Zustand braucht, muss abbrechen.
-        if not _settings_change(
-                save_account, name, values, active=name,
-                preferred_formats=values[PREFERRED_FORMATS]):
+        if not save_account(name, values, active=name,
+                            preferred_formats=values[PREFERRED_FORMATS]):
             return False
         self._hardware_edited = False
         return True
@@ -169,7 +157,7 @@ class SyncDashboard(DashboardParts, QDialog):
             # Die Auswahl geht zurück; die Felder bleiben unangetastet.
             self._restore_account_choice()
             return False
-        if not _settings_change(set_active_account, name):
+        if not set_active_account(name):
             self._save_failed("Konto nicht gewechselt")
             self.load_values()
             return False
@@ -188,7 +176,7 @@ class SyncDashboard(DashboardParts, QDialog):
         while name in names:
             name = "%s-%d" % (base, number)
             number += 1
-        if not _settings_change(save_account, name, {"name": name}, active=name):
+        if not save_account(name, {"name": name}, active=name):
             self._save_failed("Konto nicht angelegt")
             return
         self.load_values()
@@ -202,7 +190,7 @@ class SyncDashboard(DashboardParts, QDialog):
                 "werden gelöscht. Bücher in tolino und Calibre bleiben.")
         if not _ask(self, "Konto entfernen", text % name):
             return
-        if not _settings_change(remove_saved_account, name):
+        if not remove_saved_account(name):
             self._save_failed("Konto nicht entfernt")
             return
         self.load_values()
@@ -392,8 +380,8 @@ class SyncDashboard(DashboardParts, QDialog):
             account = account_summary(self.account_name) or {}
             hardware = str(account.get("hardware_id") or "")
         try:
-            stored = _settings_change(
-                save_credentials, self.account_name, token,
+            stored = save_credentials(
+                self.account_name, token,
                 hardware or normalize_hardware_id(self.hardware.text())
                 or hardware_id(),
                 partner_id)
@@ -417,7 +405,7 @@ class SyncDashboard(DashboardParts, QDialog):
         """Nur den gespeicherten Zugang löschen – Konto und ID bleiben."""
         if not self.account_name:
             return
-        if not _settings_change(save_account, self.account_name, {
+        if not save_account(self.account_name, {
                 "refresh_token": "", "refresh_rotated_at": 0,
                 "access_token": "", "access_expires_at": 0},
                 active=self.account_name):

@@ -30,8 +30,8 @@ class BrowserLoginWorker(QObject):
                 stored = save_credentials(self.account_name, refresh, hardware,
                                           partner_id, access, expires_at)
             except OSError:
-                # Auch eine belegte Dateisperre ist ein Speicherfehler, kein
-                # unerwarteter E99-Fehler im Anmeldefenster.
+                # Ein E/A-Fehler ist derselbe Fall wie ``False``: kein roher
+                # OSError im Anmeldefenster.
                 stored = False
             if stored is False:
                 raise TolinoAuthError(

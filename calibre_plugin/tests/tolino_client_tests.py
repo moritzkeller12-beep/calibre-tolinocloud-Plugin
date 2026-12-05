@@ -61,7 +61,8 @@ class LoginTests(unittest.TestCase):
     def test_login_exchanges_the_token_and_reports_the_rotation(self):
         saved = []
         with served(token_server(),
-                    token_callback=saved.append) as (client, server):
+                    token_callback=lambda token, _previous:
+                    saved.append(token)) as (client, server):
             self.assertEqual("rot-1", client.login())
             self.assertEqual("rot-1", client.login())
             self.assertEqual(1, len(server.requests))
@@ -269,12 +270,12 @@ class RetryTests(unittest.TestCase):
         self.assertEqual([2.0], [call.args[0] for call in slept.call_args_list])
 
     def test_a_failing_token_callback_stops_the_login(self):
-        def fail(_token):
+        def fail(_token, _previous):
             raise OSError("Platte voll")
 
         spent = []
         # Ausnahme und ``False`` sind derselbe Ausgang: nicht gespeichert.
-        for callback in (fail, lambda _token: False):
+        for callback in (fail, lambda _token, _previous: False):
             with self.subTest(callback=callback):
                 with served(
                         token_server(), token_callback=callback,

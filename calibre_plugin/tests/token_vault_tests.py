@@ -139,8 +139,8 @@ class LoginTests(VaultCase):
         self.assertEqual("acc-gut", client.access)
         self.assertEqual([], server.server.requests)
 
-    def test_login_and_relogin_hold_the_file_lock_during_the_exchange(self):
-        """Der Netzaufruf haelt dieselbe Dateisperre wie das Speichern."""
+    def test_login_and_relogin_hold_the_rotation_lock_during_the_exchange(self):
+        """Der Netzaufruf haelt die Rotationssperre, nicht die Einstellungen."""
         try:
             import fcntl
         except ImportError:
@@ -149,7 +149,7 @@ class LoginTests(VaultCase):
 
         class LockProbeServer(TokenServer):
             def respond(inner, *request):
-                lock_path = str(config.PREFERENCES.file_path) + ".lock"
+                lock_path = str(config.PREFERENCES.file_path) + ".rotation.lock"
                 with open(lock_path, "a+b") as handle:
                     try:
                         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -191,8 +191,8 @@ class LoginTests(VaultCase):
             TOKEN_VAULT.relogin(client)
         self.assertEqual([True, True], reads)
 
-    def test_a_writer_waits_for_the_exchange_while_a_reader_passes(self):
-        """Datei-Lock haelt den Schreiber, der Prozess-Lock den Leser nicht."""
+    def test_a_writer_passes_during_the_exchange(self):
+        """Der Tausch haelt nur die Rotationssperre, nicht die Einstellungen."""
         inside, release = threading.Event(), threading.Event()
         results = {}
 
@@ -208,12 +208,6 @@ class LoginTests(VaultCase):
             except Exception as exc:
                 results["error"] = exc
 
-        attempted = threading.Event()
-
-        def write():
-            attempted.set()
-            results["write"] = config.save_refresh_token("A", "parallel")
-
         server = BlockingServer()
         config.save_account("A", {"refresh_token": "start",
                                   "hardware_id": "hw"})
@@ -222,26 +216,43 @@ class LoginTests(VaultCase):
         with self.vault(server):
             login_thread.start()
             self.assertTrue(inside.wait(5))
-            writer = threading.Thread(target=write, daemon=True)
-            writer.start()
-            self.assertTrue(attempted.wait(1))
-            # Auch der Leser laeuft mit Frist: eine Regression soll den
-            # Test scheitern lassen, nicht den Lauf blockieren.
-            read_done = threading.Event()
-
-            def read():
-                config.settings()
-                read_done.set()
-
-            threading.Thread(target=read, daemon=True).start()
-            self.assertTrue(read_done.wait(1))
-            self.assertTrue(writer.is_alive())
+            self.assertTrue(config.save_hardware_id("A", "hw-2"))
             release.set()
             login_thread.join(5)
-            writer.join(5)
         self.assertNotIn("error", results)
         self.assertEqual("rot-1", results["login"])
-        self.assertTrue(results["write"])
+        self.assertEqual("hw-2", config.account_summary("A")["hardware_id"])
+
+    def test_a_late_rotation_does_not_overwrite_a_newer_token(self):
+        """Abmelden oder neuer Login waehrend des Tauschs gewinnt."""
+        inside, release = threading.Event(), threading.Event()
+        results = {}
+
+        class BlockingServer(TokenServer):
+            def respond(inner, method, path, headers, payload):
+                inside.set()
+                release.wait(5)
+                return super().respond(method, path, headers, payload)
+
+        def login():
+            try:
+                results["login"] = TOKEN_VAULT.login("A").refresh
+            except Exception as exc:
+                results["error"] = exc
+
+        server = BlockingServer()
+        config.save_account("A", {"refresh_token": "start",
+                                  "hardware_id": "hw"})
+        login_thread = threading.Thread(target=login, daemon=True)
+        with self.vault(server):
+            login_thread.start()
+            self.assertTrue(inside.wait(5))
+            self.assertTrue(config.save_refresh_token("A", "parallel"))
+            release.set()
+            login_thread.join(5)
+        self.assertIsInstance(results.get("error"), TolinoAuthError)
+        self.assertEqual("parallel",
+                         config.account_summary("A")["refresh_token"])
 
     def test_a_rejected_token_is_retried_with_a_newer_stored_one(self):
         # Der Vault haengt dem Client den einen Lesepfad an. Hier vergisst

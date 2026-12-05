@@ -1,5 +1,4 @@
 """Konten und Tokens: Trennung, Rotation und verspaetete Rueckmeldungen."""
-import errno
 import json
 import os
 import unittest
@@ -266,31 +265,6 @@ class ExternalChangeTests(PreferencesCase):
                 patch.dict("sys.modules", {"msvcrt": broken}):
             with self.assertRaises(OSError):
                 config._lock_handle(Mock())
-
-    @unittest.skipIf(os.name == "nt", "POSIX file lock")
-    def test_a_busy_lock_waits_unless_the_gui_sets_a_budget(self):
-        """Hintergrund wartet; die Oberflaeche bricht nach dem Budget ab."""
-        flock = Mock(side_effect=[
-            BlockingIOError(errno.EAGAIN, "belegt"), None])
-        with patch("fcntl.flock", flock):
-            config._lock_handle(Mock())
-        self.assertEqual(2, flock.call_count)
-        with patch("fcntl.flock",
-                   side_effect=BlockingIOError(errno.EAGAIN, "belegt")):
-            with config.settings_write_budget(0), \
-                    self.assertRaises(TimeoutError):
-                config._lock_handle(Mock())
-
-    def test_the_windows_lock_gives_up_after_the_budget(self):
-        fake = type("BusyMsvcrt", (), {
-            "LK_NBLCK": 2,
-            "locking": Mock(side_effect=OSError(errno.EAGAIN, "belegt"))})
-        with patch("os.name", "nt"), \
-                patch.dict("sys.modules", {"msvcrt": fake}):
-            with config.settings_write_budget(0), \
-                    self.assertRaises(TimeoutError):
-                config._lock_handle(Mock())
-        self.assertEqual(1, fake.locking.call_count)
 
 
 class TokenTests(PreferencesCase):

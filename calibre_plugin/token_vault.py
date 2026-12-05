@@ -71,8 +71,8 @@ class TokenVault:
             client = TolinoClient(
                 partner_id or values["partner_id"], values["hardware_id"],
                 values["refresh_token"],
-                token_callback=lambda token: save_refresh_token(
-                    account_name, token),
+                token_callback=lambda token, previous: save_refresh_token(
+                    account_name, token, previous),
                 hardware_callback=lambda hardware: save_hardware_id(
                     account_name, hardware),
                 # Ein noch gueltiger Access-Token erspart den Tausch -- und

@@ -6,9 +6,7 @@ Dashboard sind echte Objekte bzw. das vorhandene Dashboard-Doppel.
 """
 from contextlib import contextmanager
 import json
-import os
 import types
-import unittest
 from unittest.mock import patch
 
 from .. import config
@@ -421,24 +419,6 @@ class SettingsSaveTests(OrchestrationCase):
             self.assertFalse(store("tok-neu"))
         self.assertTrue(shown.called)
         self.assertEqual("tok-neu", field.value)
-
-    @unittest.skipIf(os.name == "nt", "POSIX file lock")
-    def test_a_lock_timeout_while_switching_keeps_the_account(self):
-        old_budget = config.LOCK_BUDGET
-        config.LOCK_BUDGET = 0.0
-        self.addCleanup(setattr, config, "LOCK_BUDGET", old_budget)
-        lock_path = str(config.PREFERENCES.file_path) + ".lock"
-        loaded = []
-        dashboard = self.dashboard_for_save(
-            account_name="A", account_names=["A", "B"], login_thread=None,
-            _hardware_edited=False, load_values=lambda: loaded.append(True))
-        with open(lock_path, "a+b") as held:
-            config._lock_handle(held)
-            with patch.object(self.ui.dashboard, "error_dialog") as shown:
-                self.assertFalse(dashboard.switch_account("B"))
-        self.assertTrue(shown.called)
-        self.assertEqual([True], loaded)
-        self.assertEqual("A", dashboard.account_name)
 
     def test_a_failed_settings_save_does_not_switch_the_account(self):
         config.save_account("A", {"refresh_token": "tok-A"}, active="A")

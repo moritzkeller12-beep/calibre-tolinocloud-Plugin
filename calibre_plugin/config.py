@@ -1,7 +1,6 @@
 """Persistent settings and account state for tolino Cloud Sync."""
 import contextlib
 import copy
-import errno
 import json
 import os
 import threading
@@ -30,11 +29,6 @@ DEFAULT_ACCOUNT = {
 # Eine Quelle fuer Schluessel und Reihenfolge: kein zweiter Driftpunkt.
 ACCOUNT_KEYS = tuple(key for key in DEFAULT_ACCOUNT if key != "name")
 _SETTINGS_LOCK = threading.RLock()
-# Nur die Oberflaeche wartet nicht auf eine laufende Token-Rotation; ohne
-# Budget gilt das Warten, damit ein Sync nicht mitten im Lauf abbricht.
-LOCK_BUDGET = 5.0
-_BUSY_ERRNOS = (errno.EACCES, errno.EAGAIN, errno.EINTR)
-_LOCK_BUDGET = threading.local()
 _UNSET = object()
 # Signatur des zuletzt gelesenen Stands:
 # (Pfad, mtime_ns, Groesse, Inode, ctime_ns).
@@ -59,82 +53,55 @@ def _restrict_permissions(path):
         pass
 
 
-@contextlib.contextmanager
-def settings_write_budget(seconds=None):
-    """Dateisperre in diesem Thread hoechstens ``seconds`` warten lassen.
-
-    Nur die Oberflaeche setzt das Budget: sie darf beim Schliessen und beim
-    Kontowechsel nicht auf eine laufende Token-Rotation warten. Ein
-    Hintergrund-Lauf wartet weiter, statt mitten im Sync abzubrechen.
-    """
-    previous = getattr(_LOCK_BUDGET, "seconds", None)
-    _LOCK_BUDGET.seconds = LOCK_BUDGET if seconds is None else seconds
-    try:
-        yield
-    finally:
-        _LOCK_BUDGET.seconds = previous
-
-
 def _lock_handle(handle):
-    """Sperrt die Settings-Datei; mit Budget nach Ablauf mit TimeoutError.
+    """Sperrt die Sperrdatei; ein Fehler wird weitergegeben.
 
-    Sperrfehler werden weitergegeben: ungesperrt zu schreiben koennte fremde
-    Token ueberschreiben. Fehlt der Sperrmechanismus ganz, bleibt es beim
-    Prozess-Lock.
+    Ungesperrt zu schreiben koennte fremde Token ueberschreiben. Fehlt der
+    Sperrmechanismus ganz, bleibt es beim Prozess-Lock. Die Sperre wird nur
+    fuer kurze Schreibvorgaenge gehalten; ein Token-Tausch hat seine eigene
+    Datei (``token_rotation_lock``), damit niemand auf das Netz wartet.
     """
-    seconds = getattr(_LOCK_BUDGET, "seconds", None)
-    deadline = None if seconds is None else time.monotonic() + seconds
     if os.name == "nt":
         import msvcrt
         handle.seek(0)
-        lock = lambda: msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        busy = lambda exc: (getattr(exc, "winerror", None) == 33
-                            or exc.errno in _BUSY_ERRNOS
-                            or exc.errno == errno.EDEADLK)
+        while True:  # LK_LOCK waere nach zehn Sekunden beendet
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError as exc:
+                if (getattr(exc, "winerror", None) != 33
+                        and exc.errno not in (11, 13, 36)):
+                    raise
+                time.sleep(0.05)
     else:
         import fcntl
-        lock = lambda: fcntl.flock(
-            handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        busy = lambda exc: exc.errno in _BUSY_ERRNOS
-    while True:
-        try:
-            lock()
-            return
-        except OSError as exc:
-            if not busy(exc):
-                raise
-            if deadline is not None and time.monotonic() >= deadline:
-                raise TimeoutError(
-                    "Die Einstellungsdatei ist gesperrt.") from exc
-            time.sleep(0.05)
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
 
 
 @contextlib.contextmanager
-def _settings_file_lock():
-    """Sperrdatei neben dem Speicher; im selben Thread wiederverwendbar.
+def _settings_file_lock(suffix=".lock"):
+    """Sperrdatei neben dem Speicher; pro Datei im Thread wiederverwendbar.
 
     Ohne Sperrdatei bleibt nur `_SETTINGS_LOCK` (best effort). Scheitert das
     Sperren selbst, bricht der Schreibvorgang ab -- ungesperrt zu schreiben
-    ersetzte sonst einen fremden Stand. Verschachtelte Aufrufe sperren nicht
-    erneut.
+    ersetzte sonst einen fremden Stand. Verschachtelte Aufrufe derselben
+    Datei sperren nicht erneut.
     """
-    depth = getattr(_LOCK_STATE, "depth", 0)
-    if depth:
-        _LOCK_STATE.depth = depth + 1
-        try:
-            yield
-        finally:
-            _LOCK_STATE.depth = depth
+    path = getattr(PREFERENCES, "file_path", None)
+    lock_path = str(path) + suffix if path else None
+    held = getattr(_LOCK_STATE, "held", frozenset())
+    if lock_path is not None and lock_path in held:
+        yield
         return
-    handle, path = None, getattr(PREFERENCES, "file_path", None)
-    if path:
+    handle = None
+    if lock_path is not None:
         try:
-            handle = open(str(path) + ".lock", "a+b")
+            handle = open(lock_path, "a+b")
         except OSError:
             # Keine Sperrdatei (unschreibbares Verzeichnis): best effort.
             handle = None
         if handle is not None:
-            _restrict_permissions(str(path) + ".lock")
+            _restrict_permissions(lock_path)
             try:
                 if os.fstat(handle.fileno()).st_size == 0:
                     # msvcrt sperrt ein Byte; eine leere Datei liesse sich
@@ -149,21 +116,22 @@ def _settings_file_lock():
                 # einen fremden Stand ersetzen. Der Aufrufer bricht ab.
                 handle.close()
                 raise
-    _LOCK_STATE.depth = 1
+    _LOCK_STATE.held = (held | {lock_path}) if lock_path else held
     try:
         yield
     finally:
-        _LOCK_STATE.depth = 0
+        _LOCK_STATE.held = held
         if handle is not None:
             handle.close()
 
 
 @contextlib.contextmanager
 def settings_write_lock():
-    """Keep cooperating settings writers out until a rotation is saved.
+    """Kurze Schreibvorgaenge gegen andere Prozesse absichern.
 
-    Reihenfolge: erst Datei-, dann Prozess-Lock. Leser nehmen nur den
-    Prozess-Lock und warten deshalb nie auf einen Netzaustausch.
+    Reihenfolge: erst Datei-, dann Prozess-Lock. Ein Token-Tausch haelt diese
+    Sperre nicht: sein Netzaufruf laeuft unter `token_rotation_lock`, damit
+    Schliessen und Kontowechsel nie auf ein Netz warten.
     """
     with _settings_file_lock(), _SETTINGS_LOCK:
         yield
@@ -171,16 +139,14 @@ def settings_write_lock():
 
 @contextlib.contextmanager
 def token_rotation_lock():
-    """Dateisperre fuer einen Token-Tausch -- ohne den Prozess-Lock.
+    """Eigene Dateisperre fuer einen Token-Tausch -- ohne den Prozess-Lock.
 
-    Ein Tausch laeuft im Netz und kann dutzende Sekunden dauern. Der
-    Prozess-Lock ueber diese Zeit wuerde jeden Lesezugriff im GUI-Thread
-    (Status, Konto-Uebersicht) blockieren. Die Sperrdatei genuegt, um eine
-    zweite Calibre-Instanz vom gleichzeitigen Einloesen desselben
-    Einmal-Tokens abzuhalten. Schreibvorgaenge nehmen zuerst die Datei-,
-    dann die Prozess-Sperre und warten damit, bis der Tausch fertig ist.
+    Ein Tausch laeuft im Netz und kann dutzende Sekunden dauern; die
+    Einstellungssperre bleibt deshalb frei und Schreibvorgaenge warten nicht
+    auf das Netz. Die eigene Sperrdatei serialisiert weiterhin zwei
+    Calibre-Instanzen, die denselben Einmal-Token einloesen wollen.
     """
-    with _settings_file_lock():
+    with _settings_file_lock(".rotation.lock"):
         yield
 
 
@@ -639,20 +605,29 @@ def save_credentials(account_name, refresh_token, hardware, partner_id=None,
     return _update_account(account_name, values)
 
 
-def save_refresh_token(account_name, token):
+def save_refresh_token(account_name, token, previous=None):
     """Einen rotierten Token im Konto sichern; leer loescht nichts.
 
     Der Client meldet jede Token-Antwort hier; eine Antwort ohne
     `refresh_token` darf den gespeicherten Zugang nicht ausleeren. Ein
     unbekanntes Konto wird nicht angelegt: ein verspaeteter Callback darf
-    ein gerade entferntes Konto nicht wieder erzeugen.
+    ein gerade entferntes Konto nicht wieder erzeugen. ``previous`` ist der
+    Token, der dafuer eingeloest wurde: Abmelden oder ein neuer Login kann
+    ihn waehrend des Netzaufrufs ersetzt haben, dann gewinnt der neuere
+    Stand.
     """
     token = str(token or "").strip()
-    if token:
+    if not token:
+        return False
+    with settings_write_lock():
+        if previous is not None:
+            current = str(account_summary(account_name).get(
+                "refresh_token") or "").strip()
+            if current != str(previous).strip():
+                return False
         return _update_account(account_name, {
             "refresh_token": token,
             "refresh_rotated_at": _rotation_stamp(token)})
-    return False
 
 
 def _expiry(value):

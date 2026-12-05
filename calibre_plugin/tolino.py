@@ -415,7 +415,7 @@ class TolinoClient:
             try:
                 # Rueckgabe ``False`` heisst: nicht gespeichert. ``None`` ist
                 # bei allgemeinen Callbacks dagegen ein normaler Erfolg.
-                stored = self.token_callback(self.refresh)
+                stored = self.token_callback(self.refresh, previous_refresh)
                 detail = ""
             except Exception as exc:
                 stored, detail = False, sanitize_error(
@@ -964,9 +964,9 @@ class TolinoClient:
             with _DOWNLOAD_OPENER.open(request,
                                        timeout=self.timeout) as response:
                 content = response.read()
-        except (OSError, HTTPException) as exc:
-            if isinstance(exc, HTTPException):
-                _raise_transport_error(exc, (self.refresh, self.access))
+        except HTTPException as exc:
+            _raise_transport_error(exc, (self.refresh, self.access))
+        except OSError as exc:
             if isinstance(exc, HTTPError):
                 exc.close()
             raise TolinoApiError("Download von Tolino fehlgeschlagen: %s" %
