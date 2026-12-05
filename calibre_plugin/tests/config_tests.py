@@ -257,20 +257,31 @@ class ExternalChangeTests(PreferencesCase):
                 config._lock_handle(Mock())
 
     @unittest.skipIf(os.name == "nt", "POSIX file lock")
-    def test_a_contended_file_lock_gives_up_after_the_timeout(self):
+    def test_without_a_budget_a_busy_lock_is_waited_out(self):
+        """Ein Hintergrund-Lauf darf nicht mitten im Sync abbrechen."""
+        flock = Mock(side_effect=[
+            BlockingIOError(errno.EAGAIN, "belegt"), None])
+        with patch("fcntl.flock", flock):
+            config._lock_handle(Mock())
+        self.assertEqual(2, flock.call_count)
+
+    @unittest.skipIf(os.name == "nt", "POSIX file lock")
+    def test_a_gui_lock_budget_gives_up_instead_of_waiting(self):
         with patch("fcntl.flock",
                    side_effect=BlockingIOError(errno.EAGAIN, "belegt")):
-            with self.assertRaises(TimeoutError):
-                config._lock_handle(Mock(), timeout=0)
+            with config.settings_write_budget(0), \
+                    self.assertRaises(TimeoutError):
+                config._lock_handle(Mock())
 
-    def test_the_windows_lock_gives_up_after_the_timeout(self):
+    def test_the_windows_lock_gives_up_after_the_budget(self):
         fake = type("BusyMsvcrt", (), {
             "LK_NBLCK": 2,
             "locking": Mock(side_effect=OSError(errno.EAGAIN, "belegt"))})
         with patch("os.name", "nt"), \
                 patch.dict("sys.modules", {"msvcrt": fake}):
-            with self.assertRaises(TimeoutError):
-                config._lock_handle(Mock(), timeout=0)
+            with config.settings_write_budget(0), \
+                    self.assertRaises(TimeoutError):
+                config._lock_handle(Mock())
         self.assertEqual(1, fake.locking.call_count)
 
 

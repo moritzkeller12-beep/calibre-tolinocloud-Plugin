@@ -30,8 +30,11 @@ DEFAULT_ACCOUNT = {
 # Eine Quelle fuer Schluessel und Reihenfolge: kein zweiter Driftpunkt.
 ACCOUNT_KEYS = tuple(key for key in DEFAULT_ACCOUNT if key != "name")
 _SETTINGS_LOCK = threading.RLock()
-# GUI-Aufrufe warten nicht auf eine laufende Token-Rotation.
-LOCK_TIMEOUT = 5.0
+# Nur die Oberflaeche wartet nicht auf eine laufende Token-Rotation; ohne
+# Budget gilt das Warten, damit ein Sync nicht mitten im Lauf abbricht.
+LOCK_BUDGET = 5.0
+_BUSY_ERRNOS = (errno.EACCES, errno.EAGAIN, errno.EINTR)
+_LOCK_BUDGET = threading.local()
 _UNSET = object()
 # Signatur des zuletzt gelesenen Stands:
 # (Pfad, mtime_ns, Groesse, Inode, ctime_ns).
@@ -56,29 +59,43 @@ def _restrict_permissions(path):
         pass
 
 
-def _lock_handle(handle, timeout=None):
-    """Sperrt die Settings-Datei; nach ``timeout`` Sekunden mit TimeoutError.
+@contextlib.contextmanager
+def settings_write_budget(seconds=None):
+    """Dateisperre in diesem Thread hoechstens ``seconds`` warten lassen.
+
+    Nur die Oberflaeche setzt das Budget: sie darf beim Schliessen und beim
+    Kontowechsel nicht auf eine laufende Token-Rotation warten. Ein
+    Hintergrund-Lauf wartet weiter, statt mitten im Sync abzubrechen.
+    """
+    previous = getattr(_LOCK_BUDGET, "seconds", None)
+    _LOCK_BUDGET.seconds = LOCK_BUDGET if seconds is None else seconds
+    try:
+        yield
+    finally:
+        _LOCK_BUDGET.seconds = previous
+
+
+def _lock_handle(handle):
+    """Sperrt die Settings-Datei; mit Budget nach Ablauf mit TimeoutError.
 
     Sperrfehler werden weitergegeben: ungesperrt zu schreiben koennte fremde
     Token ueberschreiben. Fehlt der Sperrmechanismus ganz, bleibt es beim
     Prozess-Lock.
     """
-    if timeout is None:
-        timeout = LOCK_TIMEOUT
-    deadline = time.monotonic() + max(0.0, timeout)
+    seconds = getattr(_LOCK_BUDGET, "seconds", None)
+    deadline = None if seconds is None else time.monotonic() + seconds
     if os.name == "nt":
         import msvcrt
         handle.seek(0)
         lock = lambda: msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        busy = lambda exc: (
-            getattr(exc, "winerror", None) == 33
-            or exc.errno in (errno.EACCES, errno.EAGAIN, errno.EINTR, 36))
+        busy = lambda exc: (getattr(exc, "winerror", None) == 33
+                            or exc.errno in _BUSY_ERRNOS
+                            or exc.errno == errno.EDEADLK)
     else:
         import fcntl
         lock = lambda: fcntl.flock(
             handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        busy = lambda exc: exc.errno in (
-            errno.EACCES, errno.EAGAIN, errno.EINTR)
+        busy = lambda exc: exc.errno in _BUSY_ERRNOS
     while True:
         try:
             lock()
@@ -86,7 +103,7 @@ def _lock_handle(handle, timeout=None):
         except OSError as exc:
             if not busy(exc):
                 raise
-            if time.monotonic() >= deadline:
+            if deadline is not None and time.monotonic() >= deadline:
                 raise TimeoutError(
                     "Die Einstellungsdatei ist gesperrt.") from exc
             time.sleep(0.05)

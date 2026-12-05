@@ -326,7 +326,7 @@ class SyncWorker(_CancellableWorker):
             if not ok:
                 self._advance()
                 continue
-            entry = self.state.get(book_uuid) if book_uuid else None
+            entry = self.state.get(book_uuid)
             recorded = (str(entry.get("tolino_id") or "")
                         if isinstance(entry, dict) else "")
             if book_uuid and (not recorded or recorded == str(tolino_id)):

@@ -9,8 +9,8 @@ from calibre.gui2 import error_dialog, info_dialog
 from .token_vault import TOKEN_VAULT
 from .config import (PREFERRED_FORMATS, account_by_name, account_summary,
                      load_state, remove_account as remove_saved_account,
-                     save_account, save_credentials,
-                     set_active_account, settings)
+                     save_account, save_credentials, set_active_account,
+                     settings, settings_write_budget)
 from .run_context import RunContext
 from .library import (TOLINO_IGNORE_COLUMN, bool_column_available,
                       column_state, library_scope, normalize_formats)
@@ -35,7 +35,8 @@ from .ui_workers import LocalMetadataWorker, PrepareWorker, SyncWorker
 def _settings_change(operation, *args, **kwargs):
     """Einstellungsaenderung im GUI-Thread: Sperr-Timeout wird zum Fehlschlag."""
     try:
-        return operation(*args, **kwargs)
+        with settings_write_budget():
+            return operation(*args, **kwargs)
     except TimeoutError as exc:
         log_warning("Einstellungen nicht gespeichert: %s"
                     % sanitize_error(exc))
@@ -391,8 +392,8 @@ class SyncDashboard(DashboardParts, QDialog):
             account = account_summary(self.account_name) or {}
             hardware = str(account.get("hardware_id") or "")
         try:
-            stored = save_credentials(
-                self.account_name, token,
+            stored = _settings_change(
+                save_credentials, self.account_name, token,
                 hardware or normalize_hardware_id(self.hardware.text())
                 or hardware_id(),
                 partner_id)

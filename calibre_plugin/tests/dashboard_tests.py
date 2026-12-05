@@ -373,9 +373,9 @@ class SettingsSaveTests(OrchestrationCase):
 
     @unittest.skipIf(os.name == "nt", "POSIX file lock")
     def test_a_lock_timeout_while_switching_keeps_the_account(self):
-        old_timeout = config.LOCK_TIMEOUT
-        config.LOCK_TIMEOUT = 0.0
-        self.addCleanup(setattr, config, "LOCK_TIMEOUT", old_timeout)
+        old_budget = config.LOCK_BUDGET
+        config.LOCK_BUDGET = 0.0
+        self.addCleanup(setattr, config, "LOCK_BUDGET", old_budget)
         lock_path = str(config.PREFERENCES.file_path) + ".lock"
         loaded = []
         dashboard = self.dashboard_for_save(

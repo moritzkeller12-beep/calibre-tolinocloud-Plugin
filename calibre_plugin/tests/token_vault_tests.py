@@ -9,7 +9,6 @@ import json
 import os
 import threading
 import time
-import unittest
 from urllib.parse import parse_qs
 
 from .. import config
@@ -322,18 +321,6 @@ class LockTests(VaultCase):
             finally:
                 TOKEN_VAULT._lock.release()
         self.assertEqual([], server.server.requests)
-
-    @unittest.skipIf(os.name == "nt", "POSIX file lock")
-    def test_a_lock_timeout_is_busy(self):
-        old_timeout = config.LOCK_TIMEOUT
-        config.LOCK_TIMEOUT = 0.0
-        self.addCleanup(setattr, config, "LOCK_TIMEOUT", old_timeout)
-        lock_path = str(config.PREFERENCES.file_path) + ".lock"
-        with open(lock_path, "a+b") as held:
-            config._lock_handle(held)
-            with self.assertRaises(TolinoAuthError) as caught:
-                TOKEN_VAULT.login("A")
-        self.assertEqual("S91", caught.exception.code)
 
     def test_a_stored_login_is_checked_through_the_vault(self):
         server = TokenServer(rejected={"abgelehnt"})
