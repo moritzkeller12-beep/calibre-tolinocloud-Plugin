@@ -9,6 +9,8 @@ import os
 import unittest
 
 _TESTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests")
+
+
 def load_tests(loader, _tests, _pattern):
     """Alle ``*_tests.py`` im Testpaket laden -- ohne lokale Live-Tests.
 

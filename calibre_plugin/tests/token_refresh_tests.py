@@ -3,10 +3,9 @@
 Das Skript laeuft ausserhalb des Plugins (systemd, Cron); geprueft werden die
 Helfer und die Weitergabe des Exit-Codes, ohne Calibre zu starten.
 """
-import contextlib
-import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -74,7 +73,7 @@ class RunnerTests(unittest.TestCase):
     """Der Runner im calibre-debug-Prozess meldet den Exit-Code."""
 
     def run_runner(self, rotated, failed):
-        """RUNNER gegen ein Paket-Doppel ausfuehren; Exit-Code zurueckgeben."""
+        """RUNNER in einem eigenen Prozess ausfuehren; Exit-Code zurueckgeben."""
         root = Path(tempfile.mkdtemp(prefix="tolino-runner-"))
         self.addCleanup(shutil.rmtree, root, True)
         package = root / token_refresh.PACKAGE
@@ -87,31 +86,12 @@ class RunnerTests(unittest.TestCase):
             "    def keepalive_refresh(self, only_due=False):\n"
             "        return %d, %d\n"
             "TOKEN_VAULT = Vault()\n" % (rotated, failed))
-        # Jeder Lauf braucht ein frisches Paket: sonst gewinnt der Cache
-        # aus dem vorigen Test.
-        saved_modules = {name: value for name, value in sys.modules.items()
-                         if name == token_refresh.PACKAGE
-                         or name.startswith(token_refresh.PACKAGE + ".")}
-        saved_path = list(sys.path)
-
-        def restore():
-            for name in [name for name in sys.modules
-                         if name == token_refresh.PACKAGE
-                         or name.startswith(token_refresh.PACKAGE + ".")]:
-                del sys.modules[name]
-            sys.modules.update(saved_modules)
-            sys.path[:] = saved_path
-
-        self.addCleanup(restore)
-        for name in saved_modules:
-            del sys.modules[name]
         code = token_refresh.RUNNER.format(root=str(root))
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            with self.assertRaises(SystemExit) as caught:
-                exec(compile(code, "<runner>", "exec"), {})
+        done = subprocess.run([sys.executable, "-c", code],
+                              capture_output=True, text=True, check=False)
         self.assertIn("%d Konto/Konten erneuert, %d fehlgeschlagen"
-                      % (rotated, failed), output.getvalue())
-        return caught.exception.code
+                      % (rotated, failed), done.stdout)
+        return done.returncode
 
     def test_a_failed_rotation_exits_nonzero(self):
         self.assertEqual(1, self.run_runner(0, 1))

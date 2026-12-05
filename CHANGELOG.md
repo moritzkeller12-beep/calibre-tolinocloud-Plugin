@@ -3,7 +3,7 @@
 ## 0.1.10
 
 - **Abmelden lässt keinen Access-Token zurück.** Neben dem Refresh-Token werden auch Access-Token, Ablaufzeit und Rotationszeitpunkt aus der Einstellungsdatei entfernt; Konto, Geräte-ID und Sync-Stand bleiben erhalten.
-- **Grosse Bibliotheken bremsen Öffnen und Kontowechsel nicht mehr.** Ohne `#tolino_read` und `#tolino_progress` wird die Bibliothek nicht mehr durchlaufen; unveränderte Einstellungsdateien werden nicht bei jedem Zugriff neu geparst, sondern nur bei geänderter Signatur.
+- **Grosse Bibliotheken bremsen Öffnen und Kontowechsel nicht mehr.** Ohne eine tolino-Spalte wird die Bibliothek nicht mehr durchlaufen; beim ID-Abgleich werden nur geänderte Zeilen geschrieben. Unveränderte Einstellungsdateien werden nicht bei jedem Zugriff neu geparst, sondern nur bei geänderter Signatur.
 - **Marken und Zeilenaktionen bleiben exakt.** Eine entfernte Lesemarke löscht nur ihre eigene Tag-ID, eine zweite aktive Marke bleibt bestehen; ausgeblendete Zeilen eines Gruppenfilters lösen keine Sammelaktion und keine Cloud-Löschung aus.
 - **Die installierte Version wird beim Öffnen automatisch geprüft.** Das Plugin liest die Version auf GitHub (`main`) im Hintergrund und zeigt eine Zeile unter «Schliessen»: «Plugin aktuell 0.1.10», «Vorabversion 0.1.10» oder «Update auf 0.1.11 verfügbar». Die Statuszeile bleibt für Sync-Meldungen frei; ein Knopf ist nicht nötig.
 - **Vergleich und Sync bleiben nach einem Lauf aktuell.** Nach dem Sync werden die Buchzeilen neu geladen; ein erfolgreicher tolino-Abgleich trägt die `calibre_id` sofort ein. Die Lesestatus-Auswahl folgt dem gespeicherten Zustand, nicht nur einem vorhandenen Eintrag.

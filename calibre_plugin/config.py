@@ -630,14 +630,10 @@ def save_credentials(account_name, refresh_token, hardware, partner_id=None,
     sofort ein zweites Mal rotiert. Das aktive Konto bleibt unberührt: ein
     neuer Zugang darf die Auswahl nicht umschalten.
     """
-    try:
-        expires = float(access_expires_at or 0)
-    except (TypeError, ValueError):
-        expires = 0.0
     values = {"refresh_token": refresh_token, "hardware_id": hardware,
               "refresh_rotated_at": _rotation_stamp(refresh_token),
               "access_token": str(access_token or ""),
-              "access_expires_at": expires}
+              "access_expires_at": _expiry(access_expires_at)}
     if partner_id:
         values["partner_id"] = partner_id
     return _update_account(account_name, values)
@@ -659,16 +655,21 @@ def save_refresh_token(account_name, token):
     return False
 
 
+def _expiry(value):
+    """Ablaufzeit als Zahl; unlesbare Werte gelten als «abgelaufen»."""
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def save_access_token(account_name, token, expires_at):
     """Den Access-Token samt Ablaufzeit sichern.
 
     Nicht fatal: der Access-Token ist ersetzbar, ein misslungenes Speichern
     kostet beim naechsten Start nur einen Token-Tausch.
     """
-    try:
-        expires = float(expires_at or 0)
-    except (TypeError, ValueError):
-        expires = 0.0
+    expires = _expiry(expires_at)
     return _update_account(account_name, {
         "access_token": str(token or ""), "access_expires_at": expires})
 
