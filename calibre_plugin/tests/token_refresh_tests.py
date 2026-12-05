@@ -1,7 +1,7 @@
 """Tests fuer das Standalone-Skript ``tools/token_refresh.py``.
 
 Das Skript laeuft ausserhalb des Plugins (systemd, Cron); geprueft werden die
-Helfer und die Weitergabe des Exit-Codes, ohne Calibre zu starten.
+Helfer und der Exit-Code, ohne Calibre zu starten.
 """
 import os
 import shutil
@@ -17,22 +17,16 @@ from unittest.mock import patch
 from tools import token_refresh
 
 
-class ConfigDirTests(unittest.TestCase):
-    """Calibres Konfigurationsordner -- wie Calibre selbst ihn bestimmt."""
+class HelperTests(unittest.TestCase):
+    """Konfigurationsordner, Plugin-ZIP und Entpacken."""
 
-    def test_an_explicit_directory_wins(self):
+    def test_an_explicit_directory_wins_over_the_environment(self):
+        with patch.dict(os.environ, {"CALIBRE_CONFIG_DIRECTORY": "/tmp/env"}):
+            self.assertEqual(Path("/tmp/env"), token_refresh.config_dir())
         self.assertEqual(Path("/tmp/kalibre"),
                          token_refresh.config_dir("/tmp/kalibre"))
 
-    def test_the_environment_variable_is_used(self):
-        with patch.dict(os.environ, {"CALIBRE_CONFIG_DIRECTORY": "/tmp/env"}):
-            self.assertEqual(Path("/tmp/env"), token_refresh.config_dir())
-
-
-class PluginZipTests(unittest.TestCase):
-    """Das installierte Plugin-ZIP wird gefunden oder klar abgelehnt."""
-
-    def test_the_installed_plugin_is_found_in_the_config_folder(self):
+    def test_the_installed_plugin_is_found_or_an_explicit_path_wins(self):
         with tempfile.TemporaryDirectory() as directory:
             plugins = Path(directory) / "plugins"
             plugins.mkdir()
@@ -40,8 +34,6 @@ class PluginZipTests(unittest.TestCase):
             archive.write_bytes(b"")
             self.assertEqual(archive,
                              token_refresh.plugin_zip(None, directory))
-
-    def test_an_explicit_path_wins(self):
         self.assertEqual(Path("/tmp/plugin.zip"),
                          token_refresh.plugin_zip("/tmp/plugin.zip", "/tmp"))
 
@@ -49,10 +41,6 @@ class PluginZipTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(SystemExit):
                 token_refresh.plugin_zip(None, directory)
-
-
-class UnpackTests(unittest.TestCase):
-    """Das ZIP wird als importierbares Paket entpackt."""
 
     def test_the_archive_becomes_an_importable_package(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -93,11 +81,10 @@ class RunnerTests(unittest.TestCase):
                       % (rotated, failed), done.stdout)
         return done.returncode
 
-    def test_a_failed_rotation_exits_nonzero(self):
-        self.assertEqual(1, self.run_runner(0, 1))
-
-    def test_a_successful_round_exits_zero(self):
-        self.assertEqual(0, self.run_runner(2, 0))
+    def test_the_exit_code_follows_the_failures(self):
+        for rotated, failed, code in ((0, 1, 1), (2, 0, 0)):
+            with self.subTest(rotated=rotated, failed=failed):
+                self.assertEqual(code, self.run_runner(rotated, failed))
 
     def test_main_returns_the_runner_exit_code(self):
         def run(command, env, check):

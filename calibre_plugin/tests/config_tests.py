@@ -268,16 +268,13 @@ class ExternalChangeTests(PreferencesCase):
                 config._lock_handle(Mock())
 
     @unittest.skipIf(os.name == "nt", "POSIX file lock")
-    def test_without_a_budget_a_busy_lock_is_waited_out(self):
-        """Ein Hintergrund-Lauf darf nicht mitten im Sync abbrechen."""
+    def test_a_busy_lock_waits_unless_the_gui_sets_a_budget(self):
+        """Hintergrund wartet; die Oberflaeche bricht nach dem Budget ab."""
         flock = Mock(side_effect=[
             BlockingIOError(errno.EAGAIN, "belegt"), None])
         with patch("fcntl.flock", flock):
             config._lock_handle(Mock())
         self.assertEqual(2, flock.call_count)
-
-    @unittest.skipIf(os.name == "nt", "POSIX file lock")
-    def test_a_gui_lock_budget_gives_up_instead_of_waiting(self):
         with patch("fcntl.flock",
                    side_effect=BlockingIOError(errno.EAGAIN, "belegt")):
             with config.settings_write_budget(0), \

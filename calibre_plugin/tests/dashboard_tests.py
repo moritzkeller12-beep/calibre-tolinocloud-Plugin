@@ -241,14 +241,31 @@ class MirrorTests(OrchestrationCase):
         database.api.values[("uuid", 1)] = UUID
         return database
 
-    def test_ids_and_reading_are_mirrored_together(self):
+    def test_ids_and_reading_reach_the_columns_from_the_state(self):
+        # Nur die ID-Spalte: der Abgleich braucht keine Lesespalte, und ein
+        # zweiter Aufruf schreibt nichts.
         config.save_account("A", {"refresh_token": "tok-A", "state": {
-            UUID: {"tolino_id": "d1", "reading": {
+            UUID: {"tolino_id": "d1"}}})
+        database = CalibreDatabase({TOLINO_COLUMN: {"datatype": "text"}},
+                                   books=[1])
+        database.api.values[("uuid", 1)] = UUID
+        dashboard = self.dashboard(self.worker(), database)
+        self.assertEqual(1, self.ui.sync_results.mirror_account_reading(
+            dashboard, "A"))
+        self.assertEqual({"A": "d1"},
+                         json.loads(database.api.values[(TOLINO_COLUMN, 1)]))
+        self.assertEqual(0, self.ui.sync_results.mirror_account_reading(
+            dashboard, "A"))
+        self.assertEqual(1, len(database.api.writes))
+
+        # Alle Spalten: ID, Lesestatus und Fortschritt kommen zusammen an.
+        config.save_account("B", {"refresh_token": "tok-B", "state": {
+            UUID: {"tolino_id": "d2", "reading": {
                 "read": True, "progress": {"percent": 42}}}}})
         database = self.all_columns_database()
         dashboard = self.dashboard(self.worker(), database)
-        self.ui.sync_results.mirror_account_reading(dashboard, "A")
-        self.assertEqual({"A": "d1"},
+        self.ui.sync_results.mirror_account_reading(dashboard, "B")
+        self.assertEqual({"B": "d2"},
                          json.loads(database.api.values[(TOLINO_COLUMN, 1)]))
         self.assertIs(True, database.api.values[(TOLINO_READ_COLUMN, 1)])
         self.assertEqual(42,
@@ -265,24 +282,6 @@ class MirrorTests(OrchestrationCase):
             dashboard, "A"))
         self.assertEqual(42,
                          database.api.values[(TOLINO_PROGRESS_COLUMN, 1)])
-
-    def test_a_stored_id_reaches_the_column_without_a_completed_run(self):
-        # Ein beim Schliessen abgebrochener Lauf hinterlaesst die ID nur im
-        # Konto-State; das naechste Oeffnen zieht die Spalte nach.
-        config.save_account("A", {"refresh_token": "tok-A", "state": {
-            UUID: {"tolino_id": "d1"}}})
-        database = CalibreDatabase({TOLINO_COLUMN: {"datatype": "text"}},
-                                   books=[1])
-        database.api.values[("uuid", 1)] = UUID
-        dashboard = self.dashboard(self.worker(), database)
-        self.assertEqual(1, self.ui.sync_results.mirror_account_reading(
-            dashboard, "A"))
-        self.assertEqual({"A": "d1"},
-                         json.loads(database.api.values[(TOLINO_COLUMN, 1)]))
-        # Ein zweiter Aufruf schreibt nichts: gleicher Stand, keine Zeile.
-        self.assertEqual(0, self.ui.sync_results.mirror_account_reading(
-            dashboard, "A"))
-        self.assertEqual(1, len(database.api.writes))
 
     def test_without_reading_columns_the_library_is_not_scanned(self):
         calls = []
