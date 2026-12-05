@@ -263,7 +263,7 @@ class MirrorTests(OrchestrationCase):
             UUID: {"tolino_id": "d2", "reading": {
                 "read": True, "progress": {"percent": 42}}}}})
         database = self.all_columns_database()
-        dashboard = self.dashboard(self.worker(), database)
+        dashboard = self.dashboard(self.worker("B"), database, account="B")
         self.ui.sync_results.mirror_account_reading(dashboard, "B")
         self.assertEqual({"B": "d2"},
                          json.loads(database.api.values[(TOLINO_COLUMN, 1)]))
