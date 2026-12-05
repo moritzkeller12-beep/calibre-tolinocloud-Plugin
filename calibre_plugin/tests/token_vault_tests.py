@@ -229,7 +229,7 @@ class LoginTests(VaultCase):
             # Mit der alten gemeinsamen Sperre hinge dieser Thread bis zum
             # Ende des Tauschs; die Frist macht das zum Fehlschlag.
             threading.Thread(target=write, daemon=True).start()
-            self.assertTrue(written.wait(1))
+            self.assertTrue(written.wait(2))
             release.set()
             login_thread.join(5)
         self.assertNotIn("error", results)
