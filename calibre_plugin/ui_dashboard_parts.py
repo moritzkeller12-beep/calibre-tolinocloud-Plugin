@@ -135,7 +135,9 @@ class DashboardParts:
         font = self.version_label.font()
         if font.pointSizeF() > 0:
             font.setPointSizeF(font.pointSizeF() * 0.8)
-            self.version_label.setFont(font)
+        elif font.pixelSize() > 0:
+            font.setPixelSize(max(1, int(font.pixelSize() * 0.8)))
+        self.version_label.setFont(font)
         root.addWidget(self.version_label)
 
     def _build_main_actions(self, root):
