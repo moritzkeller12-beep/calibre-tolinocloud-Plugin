@@ -19,11 +19,8 @@ E99.
 | S91 | Eine andere Anmeldung oder Erneuerung läuft gerade; bitte kurz warten |
 | E99 | sonstiger Fehler oder Anforderung ohne Wirkung (z. B. Markieren ohne Buch) |
 
-Die Codes vergibt der Quelltext an der Meldung. Ein Test hält Tabelle und
-Quelltext in beide Richtungen zusammen: ein im Code verwendeter, hier
-fehlender Code lässt die Suite scheitern -- ebenso eine Zeile, deren Code der
-Quelltext nicht mehr vergibt. Die Tabelle ist damit vollständig und keine
-Auswahl.
+Die Codes vergibt der Quelltext an der Meldung. Die Tabelle ist vollständig
+und keine Auswahl.
 
 Die Abhilfe steht hier. Bei einer fehlgeschlagenen Browser-Anmeldung nennt
 der Dialog zusätzlich den allgemeinen nächsten Schritt aus `ui_common.py`

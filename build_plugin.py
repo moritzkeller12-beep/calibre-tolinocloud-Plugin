@@ -8,7 +8,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 ROOT, SOURCE = Path(__file__).parent, Path(__file__).parent / "calibre_plugin"
 MARKER = "plugin-import-name-tolino_cloud_sync.txt"
 ICON = "images/tolino_cloud_sync.png"
-ROOT_FILES = ("__init__.py", "README.md", "CHANGELOG.md")
+ROOT_FILES = ("__init__.py", "README.md", "CHANGELOG.md", "LICENSE")
 FILES = (*ROOT_FILES, *sorted(p.name for p in SOURCE.glob("*.py")
                               if p.name != "test_sync.py"
                               and p.name not in ROOT_FILES), ICON, MARKER)

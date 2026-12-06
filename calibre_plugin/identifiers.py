@@ -1,22 +1,18 @@
 """Book identifier normalization."""
 import re
 
-_UUID_TEXT = re.compile(
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
-    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+_UUID_TEXT = re.compile('[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')
 # State keys for books without a real UUID always carry a library scope.
 _SCOPED_CALIBRE_KEY = re.compile(r"calibre-[0-9a-f]{12}-\d+")
 
 def _text(value):
-    """Getrimmter Kleinbuchstaben-Text eines Werts; keine Byte-/Repr-Deutung."""
     return str(value or "").strip().casefold()
 
 
 def valid_book_uuid(value):
     """Return a supported Calibre key, or empty for junk/incomplete data."""
     text = _text(value)
-    if _UUID_TEXT.fullmatch(text) or _SCOPED_CALIBRE_KEY.fullmatch(text):
-        return text
+    if _UUID_TEXT.fullmatch(text) or _SCOPED_CALIBRE_KEY.fullmatch(text): return text
     return ""
 
 
@@ -40,19 +36,16 @@ def calibre_key(book_id, library_scope=""):
     """Stable scoped state key; empty without a book number or scope."""
     number = str(book_id if book_id is not None else "").strip()
     scope = _text(library_scope)
-    if not number or not scope:
-        return ""
+    if not number or not scope: return ""
     return "calibre-%s-%s" % (scope, number)
 
 
 def display_title(title, number=None):
     """Prefer a human-readable title to an internal identifier in progress."""
     text = str(title or "").strip()
-    if text:
-        return text
+    if text: return text
     value = str(number if number is not None else "").strip()
-    if value.isdigit():
-        return "Buch %s" % value
+    if value.isdigit(): return "Buch %s" % value
     return "Buch ohne Titel"
 
 

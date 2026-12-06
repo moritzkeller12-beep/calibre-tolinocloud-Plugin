@@ -39,14 +39,7 @@ _LOCK_STATE = threading.local()
 
 
 def _restrict_permissions(path):
-    """Die Einstellungsdatei gehoert nur dem Eigentuemer (best effort).
-
-    Sie enthaelt den einzigen gespeicherten Refresh-Token; Calibre legt sie
-    mit der Standard-umask an. Windows kennt keine POSIX-Rechte -- dort
-    bleibt der Schutz beim Benutzerprofil.
-    """
-    if not path or os.name == "nt":
-        return
+    if not path or os.name == "nt": return
     try:
         os.chmod(path, 0o600)
     except OSError:
@@ -54,13 +47,6 @@ def _restrict_permissions(path):
 
 
 def _lock_handle(handle):
-    """Sperrt die Sperrdatei; ein Fehler wird weitergegeben.
-
-    Ungesperrt zu schreiben koennte fremde Token ueberschreiben. Fehlt der
-    Sperrmechanismus ganz, bleibt es beim Prozess-Lock. Die Sperre wird nur
-    fuer kurze Schreibvorgaenge gehalten; ein Token-Tausch hat seine eigene
-    Datei (``token_rotation_lock``), damit niemand auf das Netz wartet.
-    """
     if os.name == "nt":
         import msvcrt
         handle.seek(0)
@@ -80,13 +66,6 @@ def _lock_handle(handle):
 
 @contextlib.contextmanager
 def _settings_file_lock(suffix=".lock"):
-    """Sperrdatei neben dem Speicher; pro Datei im Thread wiederverwendbar.
-
-    Ohne Sperrdatei bleibt nur `_SETTINGS_LOCK` (best effort). Scheitert das
-    Sperren selbst, bricht der Schreibvorgang ab -- ungesperrt zu schreiben
-    ersetzte sonst einen fremden Stand. Verschachtelte Aufrufe derselben
-    Datei sperren nicht erneut.
-    """
     path = getattr(PREFERENCES, "file_path", None)
     lock_path = str(path) + suffix if path else None
     held = getattr(_LOCK_STATE, "held", frozenset())
@@ -151,28 +130,10 @@ def token_rotation_lock():
 
 
 def _reload():
-    """Datei nur bei geaenderter Signatur lesen; vollstaendiges JSON zaehlt.
-
-    Andere Prozesse schreiben dieselbe Datei. Die Signatur aus Pfad,
-    ``st_mtime_ns``, Groesse, Inode und ``st_ctime_ns`` macht die haeufigen
-    Zugriffe (Status, Kontoueversicht) fast kostenlos: bei Gleichstand bleibt
-    der Stand im Speicher. Aendert sich die Signatur, wird der Rohinhalt
-    gelesen; nur vollstaendiges JSON wird uebernommen -- Calibres `refresh()`
-    naehme auch eine halbe Datei samt Konten. Inode und ctime verengen das
-    Fenster; auf POSIX deckt ctime auch eine gleich grosse Ersetzung mit
-    wiederhergestellter mtime auf. Bleibt die Signatur vollstaendig gleich,
-    gilt der Speicherstand -- der bewusste Preis dafuer, die Datei nicht bei
-    jedem Zugriff zu lesen.
-
-    ``False`` heisst: vorhanden, aber unbrauchbar (gesperrt, E/A-Fehler,
-    halb geschrieben). Lesen bleibt dann beim letzten guten Stand, ein
-    Schreibvorgang bricht ab; das ist nicht dasselbe wie «keine Datei».
-    """
     global _RELOAD_SIGNATURE
     with _SETTINGS_LOCK:
         path = getattr(PREFERENCES, "file_path", None)
-        if not path:
-            return True
+        if not path: return True
         path = str(path)
         try:
             stat = os.stat(path)
@@ -184,10 +145,8 @@ def _reload():
             # Datei existiert, ist aber nicht pruefbar: Cache behalten und
             # Schreibvorgaenge abbrechen.
             return False
-        signature = (path, stat.st_mtime_ns, stat.st_size,
-                     stat.st_ino, stat.st_ctime_ns)
-        if signature == _RELOAD_SIGNATURE:
-            return True
+        signature = (path, stat.st_mtime_ns, stat.st_size, stat.st_ino, stat.st_ctime_ns)
+        if signature == _RELOAD_SIGNATURE: return True
         try:
             with open(path, "rb") as handle:
                 raw = handle.read()
@@ -217,15 +176,6 @@ def _reload():
 
 
 def _commit():
-    """Schreiben abschliessen; die Datei bleibt Eigentum des Nutzers.
-
-    ``False`` heisst: der Stand liegt nur im Speicher. Unter Windows scheitert
-    der atomare Ersatz an einer schreibgeschuetzten oder von aussen gesperrten
-    Datei; der Aufrufer meldet «nicht speicherbar» statt eines Tracebacks.
-    Nach einem Fehlschlag wird die Lesesignatur verworfen: der Speicher kann
-    den nicht geschriebenen Stand tragen, der naechste Zugriff muss die Datei
-    wieder als Quelle nehmen.
-    """
     global _RELOAD_SIGNATURE
     try:
         PREFERENCES.commit()
@@ -244,7 +194,6 @@ def load_state(raw):
 # Zustandseinträge müssen tief kopiert werden: sonst teilen Worker und
 # Einstellungen dieselben Dicts und Listen.
 def _account(value, fallback_name=DEFAULT_ACCOUNT_NAME, copy_state=True):
-    """Return one clean account record with an independent state mapping."""
     source = value if isinstance(value, dict) else {}
     result = dict(DEFAULT_ACCOUNT)
     result.update({key: source[key] for key in ACCOUNT_KEYS if key in source})
@@ -255,7 +204,6 @@ def _account(value, fallback_name=DEFAULT_ACCOUNT_NAME, copy_state=True):
 
 
 def _named_accounts(raw):
-    """Namen und Rohdatensatz je Konto, ohne andere Zustände zu kopieren."""
     if not isinstance(raw, list) or not raw:
         # Auf einer frischen Installation ist das Default-Konto nur virtuell.
         yield DEFAULT_ACCOUNT_NAME, {}
@@ -273,7 +221,6 @@ def _named_accounts(raw):
 
 
 def _account_summaries(raw):
-    """Kontometadaten für UI und Keep-alive -- ohne die grossen States."""
     return [{"name": name,
              "partner_id": source.get("partner_id", 1),
              "hardware_id": source.get("hardware_id", ""),
@@ -285,13 +232,10 @@ def account_summary(name):
     """Nur Name, Zugang und Geräte-ID eines Kontos (ohne Buchzustand)."""
     with _SETTINGS_LOCK:
         _reload()
-        return next((item for item in _account_summaries(
-            PREFERENCES.get("accounts", None))
-            if item["name"] == name), {})
+        return next((item for item in _account_summaries(PREFERENCES.get('accounts', None)) if item['name'] == name), {})
 
 
 def _active_name(accounts):
-    """Aktives Konto oder das erste vorhandene -- nie ein leerer Name."""
     names = {item["name"] for item in accounts}
     active = str(PREFERENCES.get("active_account", "") or "")
     return active if active in names else accounts[0]["name"]
@@ -307,11 +251,9 @@ def settings_writable():
     try:
         with settings_write_lock():
             path = getattr(PREFERENCES, "file_path", None)
-            if not path or not _reload():
-                return False
+            if not path or not _reload(): return False
             try:
-                with open(str(path), "r+b"):
-                    pass
+                with open(str(path), "r+b"): pass
             except FileNotFoundError:
                 # Noch keine Datei: der Commit legt sie an, wenn das
                 # Verzeichnis beschreibbar ist.
@@ -342,35 +284,23 @@ def settings():
 
 def _write_account(name, values, *, active=_UNSET, preferred_formats=None,
                    create=True, allow_virtual_default=False, reload=True):
-    """Persist one account and optionally the active/format settings.
-
-    ``active`` ist ein Sentinel: übergeben (auch ``None``) bestimmt das aktive
-    Konto neu, weggelassen lässt es unberührt. ``reload=False`` nur für
-    Aufrufer, die den Stand selbst gelesen und zusammengefuehrt haben.
-    Laden und Commit laufen unter beiden Sperren.
-    """
     with settings_write_lock():
         name = str(name or "").strip()
-        if not name or not isinstance(values, dict):
-            return False
+        if not name or not isinstance(values, dict): return False
         # Eine zweite Instanz oder der Keep-alive kann inzwischen geschrieben
         # haben; `JSONConfig` schreibt beim Commit seinen ganzen Speicherstand
         # zurueck -- ohne Abgleich loescht der gecachte Stand fremde Token.
-        if reload and not _reload():
-            return False
+        if reload and not _reload(): return False
         raw = PREFERENCES.get("accounts", None)
         records = list(raw) if isinstance(raw, list) else []
-        index = next((position for position, (stored, _source) in
-                      enumerate(_named_accounts(records))
-                      if stored == name), None)
+        named = list(_named_accounts(records))
+        index = next((position for position, (stored, _source) in enumerate(named) if stored == name), None)
         if not records:
             # Frische Installation: `_named_accounts` liefert dann nur das
             # virtuelle Default-Konto ohne Rohdatensatz. Ob es angelegt
             # wird, entscheiden `create`/`allow_virtual_default` unten.
             index = None
-        previous_active = (_active_name(
-            [{"name": stored} for stored, _ in _named_accounts(records)])
-            if active is not _UNSET else "")
+        previous_active = (_active_name([{"name": stored} for stored, _ in named]) if active is not _UNSET else "")
         if index is None:
             if not (create or (allow_virtual_default and not records
                                and name == DEFAULT_ACCOUNT_NAME)):
@@ -378,10 +308,8 @@ def _write_account(name, values, *, active=_UNSET, preferred_formats=None,
             records.append(_account(dict(values, name=name), name))
         else:
             record = dict(records[index])
-            record.update({key: values[key] for key in ACCOUNT_KEYS
-                           if key in values})
-            records[index] = _account(record, name,
-                                      copy_state="state" in values)
+            record.update({key: values[key] for key in ACCOUNT_KEYS if key in values})
+            records[index] = _account(record, name, copy_state='state' in values)
         changes = {"accounts": records}
         if active is not _UNSET:
             names = {stored for stored, _source in _named_accounts(records)}
@@ -414,28 +342,16 @@ def save_account(name, values, active=None, preferred_formats=None,
 
 
 def _cloud_id(entry):
-    """Die tolino-ID eines Eintrags; leer heisst «keine Kopie»."""
-    if not isinstance(entry, dict):
-        return ""
+    if not isinstance(entry, dict): return ""
     return str(entry.get("tolino_id") or "").strip()
 
 
 def _merged_entry(before, entry, current):
-    """Ein Buch feldweise zusammenfuehren: nur eigene Aenderungen setzen.
-
-    Kopiegebundene Felder (Lesestand, Sammlungen, Metadaten-Bestaetigung)
-    gelten nur fuer die Kopie, auf die der Eintrag am Ende zeigt. Wechselt
-    die tolino-ID, bleibt der gespeicherte Stand der alten Kopie aussen vor
-    -- und der eigene ebenfalls, falls der gespeicherte Stand schon auf die
-    neue Kopie zeigt. Nur bei gleicher Cloud-ID werden diese Felder
-    uebernommen.
-    """
     merged = dict(current) if isinstance(current, dict) else {}
     base = before if isinstance(before, dict) else {}
     id_changed = _cloud_id(base) != _cloud_id(entry)
     # Die Kopie, auf die der zusammengefuehrte Eintrag zeigen wird.
-    copy_id = _cloud_id(entry) if id_changed else (
-        _cloud_id(merged) or _cloud_id(entry))
+    copy_id = _cloud_id(entry) if id_changed else _cloud_id(merged) or _cloud_id(entry)
     if _cloud_id(current) != copy_id:
         # Der gespeicherte Stand gehoert zu einer anderen Cloud-Kopie.
         for field in COPY_BOUND_FIELDS:
@@ -468,12 +384,6 @@ def _merged_entry(before, entry, current):
 
 
 def _merge_state(stored, base, state):
-    """Drei-Wege-Merge des Zustands gegen den gespeicherten Stand.
-
-    Nur was sich gegenueber `base` geaendert hat, setzt sich durch; alles
-    andere -- auch Felder desselben Buchs -- bleibt, wie es inzwischen
-    gespeichert wurde.
-    """
     merged = dict(stored)
     for key in set(base) - set(state):
         merged.pop(key, None)
@@ -496,11 +406,9 @@ def save_state(account_name, state, base):
     ein entferntes Feld verschwindet auch dann, wenn `base` es noch nennt.
     """
     with settings_write_lock():
-        if not _reload():
-            return False
+        if not _reload(): return False
         source = _account_record(account_name)
-        if source is None:
-            return False
+        if source is None: return False
         stored = load_state(source.get("state"))
         merged = _merge_state(stored, base, state)
         if merged == stored:
@@ -508,15 +416,12 @@ def save_state(account_name, state, base):
             return True
         # Der Stand ist gelesen und zusammengefuehrt: nicht noch einmal
         # einlesen, sonst schriebe der Merge auf einem anderen Stand.
-        return _write_account(account_name, {"state": merged}, create=False,
-                              allow_virtual_default=True, reload=False)
+        return _write_account(account_name, {'state': merged}, create=False, allow_virtual_default=True, reload=False)
 
 
 def _account_record(name):
-    """Rohdatensatz eines Kontos aus dem geladenen Stand (ohne Kopie)."""
     for stored, source in _named_accounts(PREFERENCES.get("accounts", None)):
-        if stored == name:
-            return source
+        if stored == name: return source
     return None
 
 
@@ -529,8 +434,7 @@ def account_tokens(account_name):
     with _SETTINGS_LOCK:
         _reload()
         source = _account_record(account_name) or {}
-    return {key: source.get(key, DEFAULT_ACCOUNT[key])
-            for key in ACCOUNT_KEYS if key != "state"}
+    return {key: source.get(key, DEFAULT_ACCOUNT[key]) for key in ACCOUNT_KEYS if key != 'state'}
 
 
 def account_by_name(name):
@@ -542,14 +446,7 @@ def account_by_name(name):
 
 
 def _update_account(name, values, allow_virtual_default=True):
-    """Update one existing account, by default the virtual default account.
-
-    ``allow_virtual_default=False`` fuer Aufrufer, die auch das virtuelle
-    Default-Konto nicht anlegen duerfen (etwa das Loeschen eines Tokens).
-    """
-    return _write_account(
-        name, values, create=False,
-        allow_virtual_default=allow_virtual_default)
+    return _write_account(name, values, create=False, allow_virtual_default=allow_virtual_default)
 
 
 def set_active_account(name):
@@ -557,12 +454,9 @@ def set_active_account(name):
     with settings_write_lock():
         # Wie bei jedem Schreiben: erst den fremden Stand laden, sonst
         # schreibt der eigene Cache fremde Token weg.
-        if not _reload():
-            return False
-        names = [stored for stored, _ in _named_accounts(
-            PREFERENCES.get("accounts", None))]
-        if name not in names:
-            return False
+        if not _reload(): return False
+        names = [stored for stored, _ in _named_accounts(PREFERENCES.get('accounts', None))]
+        if name not in names: return False
         # `update` statt `PREFERENCES[...] = ...`: Calibres `__setitem__`
         # committet sofort und am Datei-Lock vorbei.
         PREFERENCES.update({"active_account": name})
@@ -570,19 +464,10 @@ def set_active_account(name):
 
 
 def _rotation_stamp(token, now=None):
-    """Zeitpunkt, ab dem die Laufzeit eines neuen Tokens zaehlt.
-
-    ``iat`` nennt die Ausstellung durch den Server und ist damit der
-    ehrlichste Startpunkt (ein aus dem Browser uebernommener Token ist schon
-    aelter als der Plugin-Lauf). Geglaubt wird er nur, wenn das Alter zur
-    Laufzeit des Tokens passt -- sonst ist die lokale Uhr falsch gestellt und
-    der Speicherzeitpunkt ist die sichere Naeherung.
-    """
     now = time.time() if now is None else now
     issued = _issued_at(token)
     lifetime = _lifetime(token)
-    if issued and lifetime and 0 <= now - issued <= lifetime:
-        return issued
+    if issued and lifetime and 0 <= now - issued <= lifetime: return issued
     return now
 
 
@@ -617,21 +502,15 @@ def save_refresh_token(account_name, token, previous=None):
     Stand.
     """
     token = str(token or "").strip()
-    if not token:
-        return False
+    if not token: return False
     with settings_write_lock():
         if previous is not None:
-            current = str(account_summary(account_name).get(
-                "refresh_token") or "").strip()
-            if current != str(previous).strip():
-                return False
-        return _update_account(account_name, {
-            "refresh_token": token,
-            "refresh_rotated_at": _rotation_stamp(token)})
+            current = str(account_summary(account_name).get('refresh_token') or '').strip()
+            if current != str(previous).strip(): return False
+        return _update_account(account_name, {'refresh_token': token, 'refresh_rotated_at': _rotation_stamp(token)})
 
 
 def _expiry(value):
-    """Ablaufzeit als Zahl; unlesbare Werte gelten als «abgelaufen»."""
     try:
         return float(value or 0)
     except (TypeError, ValueError):
@@ -645,8 +524,7 @@ def save_access_token(account_name, token, expires_at):
     kostet beim naechsten Start nur einen Token-Tausch.
     """
     expires = _expiry(expires_at)
-    return _update_account(account_name, {
-        "access_token": str(token or ""), "access_expires_at": expires})
+    return _update_account(account_name, {'access_token': str(token or ''), 'access_expires_at': expires})
 
 
 def clear_refresh_token_if_unchanged(account_name, rejected_token):
@@ -663,10 +541,8 @@ def clear_refresh_token_if_unchanged(account_name, rejected_token):
     # Vergleich und Loeschen unter beiden Sperren: sonst kann dazwischen genau
     # die Rotation stattfinden, die geschuetzt werden soll -- auch extern.
     with settings_write_lock():
-        current = str(account_summary(account_name).get(
-            "refresh_token") or "").strip()
-        if rejected and current and current != rejected:
-            return False
+        current = str(account_summary(account_name).get('refresh_token') or '').strip()
+        if rejected and current and current != rejected: return False
         # Ein entferntes Konto darf ein verspaeteter Callback nicht anlegen.
         # Mit dem Refresh-Token ist auch der Access-Token dieser Sitzung tot.
         return _update_account(account_name, {
@@ -683,22 +559,18 @@ def save_hardware_id(account_name, hardware):
 def account_secrets(account_name):
     """Bekannte Geheimnisse eines Kontos fuer die Log-Redaktion."""
     values = account_tokens(account_name)
-    tokens = (str(values.get("refresh_token") or ""),
-              str(values.get("access_token") or ""))
+    tokens = (str(values.get('refresh_token') or ''), str(values.get('access_token') or ''))
     return tuple(token for token in tokens if token)
 
 
 def remove_account(name):
     """Remove one saved account and select a remaining account."""
     with settings_write_lock():
-        if not _reload():
-            return False
+        if not _reload(): return False
         raw = PREFERENCES.get("accounts", None)
         named = list(_named_accounts(raw))
-        remaining = [(stored, source) for stored, source in named
-                     if stored != name]
-        if not remaining or len(remaining) == len(named):
-            return False
+        remaining = [(stored, source) for stored, source in named if stored != name]
+        if not remaining or len(remaining) == len(named): return False
         active = _active_name([{"name": stored} for stored, _ in named])
         PREFERENCES.update({
             "accounts": [source for _stored, source in remaining],

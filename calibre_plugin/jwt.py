@@ -11,8 +11,7 @@ def payload(token):
     """Decode the unverified payload of a JWT-style token (or None)."""
     try:
         parts = str(token or "").split(".")
-        if len(parts) != 3 or not parts[1]:
-            return None
+        if len(parts) != 3 or not parts[1]: return None
         segment = parts[1]
         segment += "=" * (-len(segment) % 4)
         data = json.loads(base64.urlsafe_b64decode(segment.encode("ascii")))
@@ -22,7 +21,6 @@ def payload(token):
 
 
 def _claim_time(token, name):
-    """Numerischer Zeit-Claim (``iat``/``exp``) oder None."""
     value = (payload(token) or {}).get(name)
     try:
         value = float(value)
@@ -48,6 +46,5 @@ def lifetime_seconds(token):
     von der lokalen Uhr, anders als ``exp`` allein.
     """
     expires, issued = expires_at(token), issued_at(token)
-    if expires is None or issued is None or expires <= issued:
-        return None
+    if expires is None or issued is None or expires <= issued: return None
     return expires - issued

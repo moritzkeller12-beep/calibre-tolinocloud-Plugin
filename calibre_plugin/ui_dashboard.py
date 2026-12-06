@@ -12,10 +12,8 @@ from .config import (PREFERRED_FORMATS, account_by_name, account_summary,
                      save_account, save_credentials, set_active_account,
                      settings)
 from .run_context import RunContext
-from .library import (TOLINO_IGNORE_COLUMN, bool_column_available,
-                      column_state, library_scope, normalize_formats)
-from .sync_results import (finish_sync, mirror_account_reading,
-                           mirror_comparison_reading, report, report_sync)
+from .library import TOLINO_IGNORE_COLUMN, bool_column_available, column_state, library_scope, normalize_formats
+from .sync_results import finish_sync, mirror_account_reading, mirror_comparison_reading, report, report_sync
 
 from . import planning as _planning
 from .version import PLUGIN_VERSION, version_on_main, version_text
@@ -42,13 +40,10 @@ class SyncDashboard(DashboardParts, QDialog):
         self.gui = gui
         # Ein Plugin-Fenster darf beim Schliessen nicht die Anwendung beenden.
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
-        self.thread = None
-        self.worker = None
+        self.thread = self.worker = None
         self.login_thread = self.login_worker = None
-        self.prepare_thread = None
-        self.prepare_worker = None
-        self.snapshot_thread = None
-        self.snapshot_worker = None
+        self.prepare_thread = self.prepare_worker = None
+        self.snapshot_thread = self.snapshot_worker = None
         self._call_thread = None
         self.account_name = ""
         self.setWindowTitle("tolino Cloud Sync")
@@ -60,21 +55,13 @@ class SyncDashboard(DashboardParts, QDialog):
         self.check_update()
 
     def _save_visible_account(self, values=None):
-        """Das sichtbare Konto und die globalen Optionen EINMAL einlesen.
-
-        Vorher lasen zwei getrennte Pfade dieselben Widgets (inklusive
-        zweimaliger Format-Liste). `values()` ist die eine Quelle; die
-        globalen Schluessel stehen in config. Der Zustand fehlt bewusst:
-        `save_account()` merged ihn aus dem Konto, statt ihn zu ersetzen.
-        """
         if not self.account_name:
             return True
         values = dict(values or self.values())
         name = str(values.get("account_name") or "")
         if not name:
             # Fehlende Konten dürfen keinen fremden Zustand überschreiben.
-            log_warning("Das sichtbare Konto existiert nicht mehr; "
-                        "Änderungen wurden nicht gespeichert.")
+            log_warning('Das sichtbare Konto existiert nicht mehr; Änderungen wurden nicht gespeichert.')
             return True
         # Ein unverändertes Feld darf eine vom Worker übernommene Geräte-ID
         # nicht mit einem veralteten Anzeigewert überschreiben.
@@ -89,43 +76,33 @@ class SyncDashboard(DashboardParts, QDialog):
         return True
 
     def _save_failed(self, title):
-        """Meldung, wenn die Einstellungsdatei nicht geschrieben wurde."""
         error_dialog(
             self, title,
             "Die Einstellungsdatei konnte nicht geschrieben werden. Die "
             "Eingaben bleiben stehen; bitte erneut versuchen.", show=True)
 
     def _save_settings(self):
-        """Sichtbare Einstellungen sichern; bei Fehler das Schliessen verhindern."""
         if self._save_visible_account():
             return True
         self._save_failed("Einstellungen nicht gespeichert")
         return False
 
     def _mark_hardware_edited(self, _text=""):
-        """Merken, dass die Geräte-ID von Hand geändert wurde."""
         self._hardware_edited = True
 
     def _account_selected(self, index, combo):
-        """Gewähltes Konto übernehmen -- ein Weg für beide Comboboxen."""
         if index < 0 or not self.account_names:
             return
         self.switch_account(combo.itemData(index))
 
     def _restore_account_choice(self):
-        """Beide Kontoauswahlen zurückstellen -- ohne Signal.
-
-        Die Felder werden bewusst NICHT neu geladen: ungespeicherte Eingaben
-        bleiben so stehen.
-        """
         for widget in (getattr(self, "account_select", None),
                        getattr(self, "account_quick", None)):
             if widget is None:
                 continue
             try:
                 widget.blockSignals(True)
-                widget.setCurrentIndex(
-                    max(0, widget.findData(self.account_name)))
+                widget.setCurrentIndex(max(0, widget.findData(self.account_name)))
             finally:
                 widget.blockSignals(False)
 
@@ -213,8 +190,7 @@ class SyncDashboard(DashboardParts, QDialog):
         # Der Buchhändler ist reine Anzeige: gesetzt wird er beim Anmelden
         # aus dem Token; die Auswahl in den Einstellungen ist nur Rückfall.
         self.partner.blockSignals(True)
-        self.partner.setCurrentIndex(
-            max(0, self.partner.findData(values["partner_id"])))
+        self.partner.setCurrentIndex(max(0, self.partner.findData(values['partner_id'])))
         self.partner.blockSignals(False)
         self._partner_chosen = False
         self.hardware.setText(values["hardware_id"] or hardware_id())
@@ -253,12 +229,10 @@ class SyncDashboard(DashboardParts, QDialog):
         if label is None:
             return
         label.setText("Version wird geprüft …")
-        start_call(self, version_on_main,
-                   self._update_checked, self._update_failed)
+        start_call(self, version_on_main, self._update_checked, self._update_failed)
 
     @gui_guard
     def _update_checked(self, version):
-        """Ergebnis der Prüfung unter dem Schliessen-Knopf melden."""
         if version > PLUGIN_VERSION:
             text = "Update auf %s verfügbar" % version_text(version)
         elif version < PLUGIN_VERSION:
@@ -269,13 +243,10 @@ class SyncDashboard(DashboardParts, QDialog):
 
     @gui_guard
     def _update_failed(self, error):
-        """Netz- oder Formatfehler: der Stand auf main bleibt unbekannt."""
-        log_warning("Update-Prüfung fehlgeschlagen: %s"
-                    % sanitize_error(error))
+        log_warning('Update-Prüfung fehlgeschlagen: %s' % sanitize_error(error))
         self._show_version_result("Version nicht prüfbar")
 
     def _show_version_result(self, text):
-        """Prüf-Thread abgeben und die Meldung setzen."""
         thread = self._call_thread
         self._call_thread = None
         _stop_thread(thread, timeout_ms=2000)
@@ -297,64 +268,45 @@ class SyncDashboard(DashboardParts, QDialog):
         running = _dialog_busy(self)
         if running:
             _apply_busy(self, True)
-            if self.thread is not None:
-                running_text = "Synchronisierung läuft …"
-            elif self.prepare_thread is not None:
-                running_text = "Vergleich läuft …"
-            elif self.snapshot_thread is not None:
-                running_text = "Bibliothek wird gelesen …"
-            else:
-                running_text = "Anmeldung wird geprüft …"
-            self.status.setText(running_text)
-        elif logged_in:
-            self.status.setText("Angemeldet.")
+            self.status.setText(next((text for attr, text in (
+                ("thread", "Synchronisierung läuft …"),
+                ("prepare_thread", "Vergleich läuft …"),
+                ("snapshot_thread", "Bibliothek wird gelesen …"))
+                if getattr(self, attr) is not None), "Anmeldung wird geprüft …"))
         else:
-            self.status.setText("Nicht angemeldet.")
+            self.status.setText("Angemeldet." if logged_in else "Nicht angemeldet.")
         self.progress.setVisible(running)
         self.progress_label.setVisible(running)
+        self._apply_button_state(running, logged_in)
+
+    def _apply_button_state(self, running, logged_in):
         login_button = self.login_button
         if login_button is not None:
-            if logged_in:
-                login_button.setText("Anmeldung prüfen")
-                login_button.setToolTip(
-                    "Prüft die gespeicherte Anmeldung. Öffnet den Browser nur bei Bedarf.")
-            else:
-                login_button.setText(LOGIN_BUTTON_TEXT)
-                login_button.setToolTip(LOGIN_BUTTON_TIP)
-        if running:
-            self.primary.setText("Abbrechen")
-            self.primary.setToolTip(
-                "Bereits übertragene Änderungen bleiben bestehen.")
-            self.primary.setEnabled(True)
-        else:
+            login_button.setText(
+                "Anmeldung prüfen" if logged_in else LOGIN_BUTTON_TEXT)
+            login_button.setToolTip(
+                'Prüft die gespeicherte Anmeldung. Öffnet den Browser nur bei Bedarf.'
+                if logged_in else LOGIN_BUTTON_TIP)
+        if not running:
             _apply_busy(self, False)
-            self.primary.setText(COMPARE_BUTTON_TEXT)
-            self.primary.setEnabled(logged_in)
-            self.primary.setToolTip(
-                COMPARE_BUTTON_TIP if logged_in
-                else "Noch nicht angemeldet. " + RELOGIN)
+        self.primary.setText("Abbrechen" if running else COMPARE_BUTTON_TEXT)
+        self.primary.setEnabled(True if running else logged_in)
+        self.primary.setToolTip(
+            'Bereits übertragene Änderungen bleiben bestehen.' if running else
+            COMPARE_BUTTON_TIP if logged_in else 'Noch nicht angemeldet. ' + RELOGIN)
 
     def _stored_refresh(self):
-        """Gespeicherter Zugang des ANGEGEZEIGTEN Kontos -- nie ein anderes."""
         account = self._selected_account() or {}
         return normalize_refresh_token(account.get("refresh_token") or "")
 
     def _typed_refresh(self):
-        """Von Hand eingetippter Token; leer heisst «nichts ersetzen»."""
         refresh = self.refresh
         return normalize_refresh_token(refresh.text()) if refresh is not None else ""
 
     def _effective_refresh(self):
-        """Der Token, mit dem gearbeitet wird: eingetippt vor gespeichert."""
         return self._typed_refresh() or self._stored_refresh()
 
     def _partner_selected(self, _index=None):
-        """Buchhändler von Hand wählen – nur für Zugänge ohne ``iss``.
-
-        Die Auswahl bleibt lokal: gespeichert wird sie erst zusammen mit
-        einem Ersatz-Token über `store_refresh()`. So bleibt der vorhandene
-        Thalia-Token eines Kontos unangetastet.
-        """
         self._partner_chosen = True
 
     def store_refresh(self, refresh):
@@ -367,13 +319,10 @@ class SyncDashboard(DashboardParts, QDialog):
         token = normalize_refresh_token(refresh)
         if not token or not self.account_name:
             return False
-        partner_id = partner_from_token(token) or (
-            self.partner.currentData()
-            if self._partner_chosen else None)
+        partner_id = partner_from_token(token) or (self.partner.currentData() if self._partner_chosen else None)
         if not partner_id:
             error = unknown_shop_error()
-            error_dialog(self, "Buchhändler nicht erkannt",
-                         report_error(error, "Anmeldung"), show=True)
+            error_dialog(self, 'Buchhändler nicht erkannt', report_error(error, 'Anmeldung'), show=True)
             return False
         hardware = ""
         if not self._hardware_edited:
@@ -416,7 +365,6 @@ class SyncDashboard(DashboardParts, QDialog):
         self.update_status()
 
     def _selected_account(self):
-        """The account this dialog shows – never a different 'active' one."""
         return account_summary(self.account_name)
 
     def values(self):
@@ -436,8 +384,7 @@ class SyncDashboard(DashboardParts, QDialog):
         # Eine getippte 32-Hex-ID gehört schon hier ins UUID-Format: sonst
         # stünde im Konto eine andere Form als die, mit der getauscht wird.
         hardware = normalize_hardware_id(self.hardware.text()) or hardware_id()
-        formats = [fmt for fmt in normalize_formats(self.formats.text())
-                   if fmt in ("EPUB", "PDF")]
+        formats = [fmt for fmt in normalize_formats(self.formats.text()) if fmt in ('EPUB', 'PDF')]
         return {
             "account_name": str(account.get("name") or ""),
             "hardware_id": hardware,
@@ -445,7 +392,6 @@ class SyncDashboard(DashboardParts, QDialog):
         }
 
     def _login_running(self):
-        """Läuft gerade eine Anmeldeprüfung oder ein Anmeldefenster?"""
         return self.login_thread is not None and self.login_thread.isRunning()
 
     def browser_login(self):
@@ -471,17 +417,20 @@ class SyncDashboard(DashboardParts, QDialog):
             return
         self._start_login_window(context)
 
-    def _check_stored_login(self, context):
-        """Gespeicherte Anmeldung im Hintergrund prüfen."""
+    def _begin_login(self, status):
         _apply_busy(self, True)
         self.primary.setEnabled(False)
-        self.status.setText("Anmeldung wird geprüft …")
+        self.status.setText(status)
+
+    def _check_stored_login(self, context):
+        self._begin_login("Anmeldung wird geprüft …")
         worker = SessionCheckWorker(context)
         worker.valid.connect(self.login_still_valid)
         worker.invalid.connect(self.login_rejected)
         worker.busy.connect(self.login_check_busy)
+        worker.error.connect(self.login_check_failed)
         start_worker(self, worker, QThread(), "login_thread", "login_worker",
-                     (worker.valid, worker.invalid, worker.busy))
+                     (worker.valid, worker.invalid, worker.busy, worker.error))
 
     @gui_guard
     def login_still_valid(self):
@@ -509,17 +458,19 @@ class SyncDashboard(DashboardParts, QDialog):
         self._login_cleanup()
         self.status.setText(BUSY_MESSAGE)
 
+    @gui_guard
+    def login_check_failed(self, message=""):
+        """Prüfung technisch fehlgeschlagen: kein neuer Login, nur Status."""
+        self._login_cleanup()
+        log_warning("Anmeldung konnte nicht geprüft werden: " + str(message))
+        self.status.setText('Anmeldung konnte nicht geprüft werden – bitte Verbindung prüfen.')
+
     def _start_login_window(self, context):
-        """Das eigene Anmeldefenster öffnen und die Anmeldung übernehmen."""
         if self._login_running():
             return  # a sign-in attempt is already running
-        _apply_busy(self, True)
-        self.primary.setEnabled(False)
-        self.status.setText(
-            "Bitte im Browserfenster anmelden, bis die Bücherliste lädt.")
-        worker = BrowserLoginWorker(
-            context.account_name, self.hardware.text().strip())
-        worker.progress.connect(self._login_progress)
+        self._begin_login('Bitte im Browserfenster anmelden, bis die Bücherliste lädt.')
+        worker = BrowserLoginWorker(context.account_name, self.hardware.text().strip())
+        worker.progress.connect(lambda text: self._set_progress_text(self.status, text))
         worker.completed.connect(self.login_completed)
         worker.failed.connect(self.login_failed)
         start_worker(self, worker, QThread(), "login_thread", "login_worker",
@@ -538,8 +489,7 @@ class SyncDashboard(DashboardParts, QDialog):
         """Fehlgeschlagene Anmeldung: Ursache + naechster Schritt nennen."""
         self._login_cleanup()
         # Technische Details nur bereinigt protokollieren.
-        secrets = tuple(token for token in
-                        (self._stored_refresh(), self._typed_refresh()) if token)
+        secrets = tuple((token for token in (self._stored_refresh(), self._typed_refresh()) if token))
         detail = report_error(error, "Anmeldefenster", secrets)
         log_warning("Anmeldung nicht abgeschlossen: " + detail)
         code = error.code if isinstance(error, TolinoError) else "E99"
@@ -548,20 +498,9 @@ class SyncDashboard(DashboardParts, QDialog):
         report(self, "warnung", title, LOGIN_NEXT_STEP, "Anmeldefenster")
 
     @gui_guard
-    def _login_progress(self, text):
-        """Live-Hinweise des Browser-Grabs in der Statuszeile zeigen."""
-        self.status.setText(str(text))
-
-    @gui_guard
     def _login_cleanup(self):
         self.login_thread = self.login_worker = None
         self.update_status()
-
-    def _show_prepare_error(self, exc, context):
-        """Nur den kurzen Fehlertext zeigen; technische Details protokollieren."""
-        message = report_error(exc, "Vorbereitung", context.secrets())
-        report(self, "fehler", "Vergleich fehlgeschlagen",
-               message + " Es wurde nichts geändert.", "Vorbereitung")
 
     def start_sync(self):
         """Bibliothek vergleichen: lokaler Snapshot und Netz im Hintergrund.
@@ -582,15 +521,12 @@ class SyncDashboard(DashboardParts, QDialog):
             self._save_failed("Einstellungen nicht gespeichert")
             return
         database = self.gui.current_db
-        context = RunContext.from_values(
-            values, column_state(database),
-            library_scope=library_scope(database))
+        context = RunContext.from_values(values, column_state(database), library_scope=library_scope(database))
         account = account_by_name(context.account_name) or {}
         state = load_state(account.get("state"))
         self._start_local_snapshot(database, context, state)
 
     def _begin_progress(self, status, label):
-        """Sperren und den unbestimmten Fortschritt fuer einen Lauf zeigen."""
         _apply_busy(self, True)
         self.status.setText(status)
         self.progress.setRange(0, 0)
@@ -599,18 +535,14 @@ class SyncDashboard(DashboardParts, QDialog):
         self.progress_label.setText(label)
 
     def _start_local_snapshot(self, database, context, state):
-        """Calibre-Metadaten in einem eigenen Thread lesen."""
-        self._begin_progress("Bibliothek wird gelesen …",
-                             "Lese Calibre-Bibliothek …")
+        self._begin_progress('Bibliothek wird gelesen …', 'Lese Calibre-Bibliothek …')
         worker = LocalMetadataWorker(database, context, state)
         worker.ready.connect(self._snapshot_ready)
         worker.failed.connect(self._snapshot_failed)
-        start_worker(self, worker, QThread(self), "snapshot_thread",
-                     "snapshot_worker", (worker.ready, worker.failed))
+        start_worker(self, worker, QThread(self), 'snapshot_thread', 'snapshot_worker', (worker.ready, worker.failed))
         self.update_status()
 
     def _finish_progress_thread(self, thread_name, worker_name):
-        """Thread-Referenzen und Fortschrittsanzeige gemeinsam abräumen."""
         thread = getattr(self, thread_name, None)
         setattr(self, thread_name, None)
         setattr(self, worker_name, None)
@@ -622,18 +554,14 @@ class SyncDashboard(DashboardParts, QDialog):
         self.update_status()
 
     def _finish_snapshot(self):
-        """Snapshot-Thread abräumen, bevor der Netz-Worker startet."""
         self._finish_progress_thread("snapshot_thread", "snapshot_worker")
 
     @gui_guard
     def _snapshot_ready(self, payload):
-        """Lokalen Snapshot übernehmen und die Netz-Vorbereitung starten."""
         self._finish_snapshot()
-        self._start_prepare_worker(payload["context"], payload["metadata"],
-                                   payload["state"])
+        self._start_prepare_worker(payload['context'], payload['metadata'], payload['state'])
 
     def _failed(self, message, worker_name, finish, log_text):
-        """Abbruch melden oder Fehler protokollieren und anzeigen."""
         worker = getattr(self, worker_name, None)
         cancelled = bool(getattr(worker, "cancelled", False))
         # Das Startkonto VOR finish() lesen: der Laufzustand wird dort
@@ -643,14 +571,11 @@ class SyncDashboard(DashboardParts, QDialog):
                                   "account_name", None))
         finish()
         if cancelled or str(message) == CANCEL_MESSAGE:
-            report(self, "info", "Abgebrochen",
-                   "Abgebrochen. Es wurde nichts geändert.", log_text)
+            report(self, 'info', 'Abgebrochen', 'Abgebrochen. Es wurde nichts geändert.', log_text)
             return
         log_warning(log_text + sanitize_error(message))
-        shown = report(self, "fehler", "Vergleich fehlgeschlagen",
-                       str(message), log_text.rstrip(": "))
-        same_account = (run_account is None
-                        or str(run_account) == str(self.account_name or ""))
+        shown = report(self, 'fehler', 'Vergleich fehlgeschlagen', str(message), log_text.rstrip(': '))
+        same_account = run_account is None or str(run_account) == str(self.account_name or '')
         if shown and needs_new_login(message) and same_account:
             # Ein abgelehnter Zugang darf nicht als «Angemeldet.» stehen
             # bleiben: sonst sieht der Nutzer keinen Grund, sich neu
@@ -660,36 +585,30 @@ class SyncDashboard(DashboardParts, QDialog):
 
     @gui_guard
     def _snapshot_failed(self, message):
-        self._failed(message, "snapshot_worker", self._finish_snapshot,
-                     "Bibliothek konnte nicht gelesen werden: ")
+        self._failed(message, 'snapshot_worker', self._finish_snapshot, 'Bibliothek konnte nicht gelesen werden: ')
 
     def _start_prepare_worker(self, context, metadata, state):
-        """Netz-Vorbereitung im Hintergrund starten (GUI bleibt bedienbar)."""
         self._begin_progress("Vergleich läuft …", "Verbinde mit tolino …")
         worker = PrepareWorker(context, metadata, state)
-        worker.progress.connect(self._prepare_progress)
+        worker.progress.connect(lambda text: self._set_progress_text(self.progress_label, text))
         worker.ready.connect(self._prepare_ready)
         worker.failed.connect(self._prepare_failed)
-        start_worker(self, worker, QThread(self), "prepare_thread",
-                     "prepare_worker", (worker.ready, worker.failed))
+        start_worker(self, worker, QThread(self), 'prepare_thread', 'prepare_worker', (worker.ready, worker.failed))
         self.update_status()
 
-    @gui_guard
-    def _prepare_progress(self, text):
-        self.progress_label.setText(str(text))
-
     def _finish_prepare(self):
-        """Vorbereitungs-Thread sauber abräumen (ohne unbegrenzt zu warten)."""
         self._finish_progress_thread("prepare_thread", "prepare_worker")
 
     @gui_guard
     def _prepare_failed(self, message):
-        self._failed(message, "prepare_worker", self._finish_prepare,
-                     "Vergleich fehlgeschlagen: ")
+        self._failed(message, 'prepare_worker', self._finish_prepare, 'Vergleich fehlgeschlagen: ')
+
+    @gui_guard
+    def _set_progress_text(self, widget, text):
+        widget.setText(str(text))
 
     @gui_guard
     def _prepare_ready(self, payload):
-        """Vergleich anzeigen (GUI-Thread) und den Sync starten."""
         context = payload["context"]
         account_name = context.account_name
         metadata = payload["metadata"]
@@ -709,16 +628,13 @@ class SyncDashboard(DashboardParts, QDialog):
         if payload.get("read_status_known") is False:
             log_warning("Lesestatus unbekannt – er bleibt unverändert.")
         if payload.get("progress_status_known") is False:
-            log_warning("Lesefortschritt unbekannt – die Spalte bleibt "
-                        "unverändert.")
+            log_warning('Lesefortschritt unbekannt – die Spalte bleibt unverändert.')
         if not is_active:
-            note = ("Vergleich für Konto «%s» abgeschlossen. Angezeigt "
-                    "wird «%s»." % (account_name, active_name))
+            note = 'Vergleich für Konto «%s» abgeschlossen. Angezeigt wird «%s».' % (account_name, active_name)
             log_warning(note)
             self.status.setText(note)
             return
-        series_map = _planning.series_map_from_metadata(
-            _planning.syncable_metadata(metadata))
+        series_map = _planning.series_map_from_metadata(_planning.syncable_metadata(metadata))
         try:
             selection = self._confirm_comparison(
                 payload["comparison"],
@@ -728,9 +644,7 @@ class SyncDashboard(DashboardParts, QDialog):
                     series_map, state)))
             if selection is None:
                 return
-            preparation = _planning.plan_actions(
-                self, context, metadata, state, selection,
-                series_map=series_map)
+            preparation = _planning.plan_actions(self, context, metadata, state, selection, series_map=series_map)
             if preparation["removals"] and not confirm_deletions(
                     self, preparation["removals"],
                     preparation.get("removal_titles")):
@@ -742,10 +656,11 @@ class SyncDashboard(DashboardParts, QDialog):
             # Ein Fehler NACH dem Vergleichsfenster darf nicht als
             # Traceback im Slot verschwinden: der Nutzer sähe sonst nur ein
             # geschlossenes Fenster und keinen einzigen Upload.
-            self._show_prepare_error(exc, context)
+            message = report_error(exc, "Vorbereitung", context.secrets())
+            report(self, 'fehler', 'Vergleich fehlgeschlagen',
+                   message + ' Es wurde nichts geändert.', 'Vorbereitung')
 
     def _confirm_comparison(self, comparison, client_factory, automatic):
-        """Bestätigungsfenster zeigen; None, wenn es abgebrochen wurde."""
         dialog = InventoryDialog(
             comparison, self,
             client_factory=client_factory,
@@ -757,17 +672,21 @@ class SyncDashboard(DashboardParts, QDialog):
                     getattr(self.gui, "current_db", None),
                     TOLINO_IGNORE_COLUMN),
             })
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return None
-        return {
-            "uploads": dialog._selected_book_ids("upload"),
-            "metadata": dialog._selected_book_ids("metadata"),
-            "read_changes": dialog.selected_read_changes(),
-            "cloud_deletions": dialog.selected_cloud_deletions(),
-        }
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return None
+            return {
+                "uploads": dialog._selected_book_ids("upload"),
+                "metadata": dialog._selected_book_ids("metadata"),
+                "read_changes": dialog.selected_read_changes(),
+                "cloud_deletions": dialog.selected_cloud_deletions(),
+            }
+        finally:
+            # Das Fenster hängt am Dashboard und würde sonst samt Tabelle bis
+            # zu dessen Schliessen im Speicher bleiben.
+            dialog.deleteLater()
 
     def _start_sync_worker(self, context, preparation, state):
-        """Übersprungene Uploads melden und den Hintergrundlauf starten."""
         skipped_uploads = preparation["skipped_uploads"]
         jobs = preparation["jobs"]
         # Der Vault liest den möglicherweise rotierten Token erst beim Login.
@@ -775,14 +694,11 @@ class SyncDashboard(DashboardParts, QDialog):
         total = counts.steps
         replacements = [job for job in jobs if job.old_id]
         if replacements and not confirm_replacements(self, replacements):
-            self.status.setText(
-                "Abgebrochen. Die Cloud-Kopie bleibt unverändert.")
+            self.status.setText('Abgebrochen. Die Cloud-Kopie bleibt unverändert.')
             return
         if not total and not skipped_uploads:
             # Calibre zeigt info_dialog nur mit show=True an.
-            info_dialog(self, "Nichts zu tun",
-                        _planning.nothing_to_do_text(preparation),
-                        show=True, show_copy_button=False)
+            info_dialog(self, 'Nichts zu tun', _planning.nothing_to_do_text(preparation), show=True, show_copy_button=False)
             return
         if skipped_uploads and report_skipped_uploads(
                 self, skipped_uploads, nothing_else=not total):
@@ -814,9 +730,7 @@ class SyncDashboard(DashboardParts, QDialog):
         if text:
             self.progress_label.setText(text)
         elif total:
-            self.progress_label.setText(
-            "Synchronisierung läuft: %d von %d Aktionen abgeschlossen."
-            % (done, total))
+            self.progress_label.setText('Synchronisierung läuft: %d von %d Aktionen abgeschlossen.' % (done, total))
         else:
             self.progress_label.setText("Synchronisierung läuft …")
 
@@ -846,8 +760,7 @@ class SyncDashboard(DashboardParts, QDialog):
         worker = self.worker
         # Auch ein Fehlerlauf hat evtl. schon Uploads abgeschlossen: deren
         # tolino-IDs in die Spalte schreiben, niemals für ein anderes Konto.
-        outcome, failures = finish_sync(
-            self, getattr(worker, "updates", ()), worker)
+        outcome, failures = finish_sync(self, getattr(worker, 'updates', ()), worker)
         report_sync(
             self, outcome, failures,
             str(message or "Synchronisierung fehlgeschlagen."),
@@ -855,8 +768,7 @@ class SyncDashboard(DashboardParts, QDialog):
 
     def finish_thread(self):
         thread = self.thread
-        self.thread = None
-        self.worker = None
+        self.thread = self.worker = None
         if thread is not None:
             _stop_thread(thread)
         self.progress_label.setText("Bereit")
@@ -886,8 +798,7 @@ class SyncDashboard(DashboardParts, QDialog):
                 ("prepare_thread", "prepare_worker", 3000),
                 ("snapshot_thread", "snapshot_worker", 3000),
                 ("_call_thread", "_call_worker", 2000)):
-            _stop_thread(getattr(self, thread_name, None),
-                         timeout_ms=timeout)
+            _stop_thread(getattr(self, thread_name, None), timeout_ms=timeout)
             setattr(self, thread_name, None)
             if worker_name:
                 setattr(self, worker_name, None)

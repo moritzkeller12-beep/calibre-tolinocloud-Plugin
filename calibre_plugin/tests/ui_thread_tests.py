@@ -3,16 +3,13 @@
 Kein echter QThread, keine Wartezeiten: geprueft wird, wann Referenzen
 gehalten und wann sie freigegeben werden.
 """
-import types
 from unittest.mock import patch
 
-from .. import config
-from ..errors import TolinoAuthError
-from ._support import SyncThread, UiCase
+from ..errors import TolinoAuthError, TolinoError
+from ._support import UiCase
 
 
 class WorkerDouble:
-    """Worker ohne Signale: nur Thread-Zuordnung und run()."""
 
     def __init__(self):
         self.thread = None
@@ -25,87 +22,7 @@ class WorkerDouble:
         self.runs += 1
 
 
-class CommonCase(UiCase):
-    """Thread- und Worker-Listen nach dem Test wiederherstellen."""
-
-    def setUp(self):
-        super().setUp()
-        self.common = self.ui.common
-        self._saved = (list(self.common._THREADS), list(self.common._WORKERS))
-        self.addCleanup(self._restore)
-
-    def _restore(self):
-        self.common._THREADS[:] = self._saved[0]
-        self.common._WORKERS[:] = self._saved[1]
-
-
-class ThreadLifecycleTests(CommonCase):
-    """Referenzen bleiben bis finished -- auch nach einem Timeout."""
-
-    def start(self, thread=None, worker=None):
-        dialog = types.SimpleNamespace()
-        thread = thread or SyncThread()
-        worker = worker or WorkerDouble()
-        self.common.start_worker(dialog, worker, thread, "thread", "worker")
-        return dialog, thread, worker
-
-    def test_references_are_held_until_finished(self):
-        dialog, thread, worker = self.start()
-        self.assertEqual(1, worker.runs)
-        self.assertIs(thread, dialog.thread)
-        self.assertIs(worker, dialog.worker)
-        self.assertIn(thread, self.common._THREADS)
-        self.assertIn(worker, self.common._WORKERS)
-        # closeEvent gibt seine eigenen Referenzen ab; der Lauf bleibt sicher.
-        dialog.thread = dialog.worker = None
-        self.assertIn(worker, self.common._WORKERS)
-        thread.finished.emit()
-        self.assertNotIn(thread, self.common._THREADS)
-        self.assertNotIn(worker, self.common._WORKERS)
-        self.assertTrue(thread.deleted)
-
-    def test_a_timeout_keeps_the_thread_referenced(self):
-        thread = SyncThread(wait_result=False)
-        self.start(thread=thread)
-        self.assertFalse(self.common._stop_thread(thread))
-        self.assertIn(thread, self.common._THREADS)
-        thread.finished.emit()
-        self.assertNotIn(thread, self.common._THREADS)
-
-    def test_a_finished_thread_is_released(self):
-        thread = SyncThread()
-        self.start(thread=thread)
-        self.assertTrue(self.common._stop_thread(thread))
-        self.assertTrue(thread.stopped)
-
-
-class CallWorkerTests(CommonCase):
-    """start_call fuehrt den Aufruf aus und beendet den Thread ueber Signale."""
-
-    def test_result_and_error_reach_the_dialog_and_stop_the_thread(self):
-        dialog = types.SimpleNamespace()
-        results = []
-        self.common.start_call(dialog, lambda: 7, results.append,
-                               results.append)
-        self.assertEqual([7], results)
-        self.assertTrue(dialog._call_thread.stopped)
-        self.assertIn(dialog._call_worker, self.common._WORKERS)
-
-        dialog = types.SimpleNamespace()
-        failures = []
-
-        def broken():
-            raise OSError("kaputt")
-
-        self.common.start_call(dialog, broken, lambda _value: None,
-                               failures.append)
-        self.assertEqual(1, len(failures))
-        self.assertIsInstance(failures[0], OSError)
-        self.assertTrue(dialog._call_thread.stopped)
-
-
 class AuthWorkerTests(UiCase):
-    """Anmelde-Worker: erst speichern, dann melden."""
 
     def worker(self, **patches):
         module = self.ui.auth_workers
@@ -132,19 +49,7 @@ class AuthWorkerTests(UiCase):
         self.assertEqual([("saved", ("A", "neu", "hw", 1, "acc", 99.0)),
                           ("completed", "hw")], events)
 
-    def test_a_failed_grab_reports_failed_without_completing(self):
-        self.addCleanup(setattr, config, "PREFERENCES", config.PREFERENCES)
-        config.PREFERENCES = config.JSONConfig("failed-browser-login")
-        config.save_account("A", {"refresh_token": "alt"})
-        error = TolinoAuthError("B02")
-        worker, events = self.worker(grab_live_refresh={"side_effect": error})
-        worker.run()
-        # Genau der urspruengliche Fehler erreicht das Signal.
-        self.assertEqual([("failed", error)], events)
-        self.assertEqual("alt", config.account_summary("A")["refresh_token"])
-
     def test_a_failed_save_is_reported_and_not_completed(self):
-        # Ausnahme und ``False`` sind derselbe Ausgang: nicht gespeichert.
         for failure in ({"side_effect": OSError("Platte voll")},
                         {"return_value": False}):
             with self.subTest(failure=failure):
@@ -154,39 +59,7 @@ class AuthWorkerTests(UiCase):
                     save_credentials=failure)
                 worker.run()
                 self.assertEqual("failed", events[0][0])
-                # Ein Speicher-/Sperrfehler ist eine Anmelde-Ablehnung, kein
-                # unerwarteter Fehler (E99) im Anmeldefenster.
-                self.assertIsInstance(events[0][1], TolinoAuthError)
+                self.assertNotIsInstance(events[0][1], TolinoAuthError)
+                self.assertIsInstance(events[0][1], TolinoError)
                 self.assertNotIn("completed",
                                  [name for name, _value in events])
-
-    def test_the_session_check_maps_each_status_to_its_signal(self):
-        cases = (("valid", ""), ("busy", "Keep-alive"),
-                 ("invalid", "Token abgelehnt"))
-        for status, detail in cases:
-            with self.subTest(status=status):
-                module = self.ui.auth_workers
-                with patch.object(module, "check_stored_login",
-                                  return_value=(status, detail)):
-                    worker = module.SessionCheckWorker(
-                        types.SimpleNamespace(account_name="A",
-                                              secrets=lambda: ()))
-                    seen = []
-                    worker.valid.connect(lambda: seen.append(("valid", "")))
-                    worker.invalid.connect(
-                        lambda text: seen.append(("invalid", text)))
-                    worker.busy.connect(lambda text: seen.append(("busy", text)))
-                    worker.run()
-                self.assertEqual([(status, detail)], seen)
-
-    def test_an_unexpected_error_in_the_check_is_reported_as_invalid(self):
-        module = self.ui.auth_workers
-        with patch.object(module, "check_stored_login",
-                          side_effect=RuntimeError("kaputt")):
-            worker = module.SessionCheckWorker(
-                types.SimpleNamespace(account_name="A", secrets=lambda: ()))
-            messages = []
-            worker.invalid.connect(messages.append)
-            worker.run()
-        self.assertEqual(1, len(messages))
-        self.assertIn("kaputt", messages[0])

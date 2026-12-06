@@ -2,9 +2,8 @@
 import hashlib
 
 from .identifiers import state_entry, valid_book_uuid
-from .library import normalize_formats
-from .matching import (author_tokens, authors_match, is_valid_isbn,
-                       normalize_isbn, normalize_match_text, normalize_title)
+from .library import normalize_formats, preferred_format
+from .matching import author_tokens, authors_match, canonical_isbn, is_valid_isbn, normalize_match_text, normalize_title
 
 # Felder, die zu genau EINER Cloud-Kopie gehoeren: nach einem Kopiewechsel
 # wertlos. Dieselbe Liste nutzen Zuruecksetzen und Drei-Wege-Merge.
@@ -12,13 +11,7 @@ COPY_BOUND_FIELDS = ("reading", "collections", "meta_verified_fp")
 
 
 def _file_changed(metadata, previous_entry, format_name):
-    """True, wenn sich die Buchdatei seit dem letzten Sync geändert hat.
-
-    Nur aussagekräftig, wenn beide Seiten einen Content-Fingerabdruck
-    haben; sonst False – die Oberfläche schlägt dann Metadaten statt Upload vor.
-    """
-    if not format_name:
-        return False
+    if not format_name: return False
     current = content_fingerprint(metadata, format_name)
     previous = str(previous_entry.get("content_fp") or "")
     return bool(current and previous and current != previous)
@@ -26,12 +19,9 @@ def _file_changed(metadata, previous_entry, format_name):
 
 def comparison_group(status):
     """UI-Gruppe einer Vergleichszeile (stabil und ohne Qt)."""
-    if status in ("new_in_calibre", "changed"):
-        return "action"
-    if status in ("review", "duplicate_tolino", "not_matchable"):
-        return "review"
-    if status == "identical":
-        return "unchanged"
+    if status in ("new_in_calibre", "changed"): return "action"
+    if status in ("review", "duplicate_tolino", "not_matchable"): return "review"
+    if status == "identical": return "unchanged"
     return "tolino_only"
 
 
@@ -44,29 +34,17 @@ _REASON_EXPLANATIONS = {
 
 
 def _row_explanation(status, match_reason, file_changed):
-    """Klartext-Hinweis für eine Bestandszeile."""
     reason = _REASON_EXPLANATIONS.get(match_reason)
-    if reason:
-        return reason
-    if file_changed:
-        return "Buchdatei unterscheidet sich – Hochladen lädt die neue Datei."
+    if reason: return reason
+    if file_changed: return "Buchdatei unterscheidet sich – Hochladen lädt die neue Datei."
     if status == "identical":
-        if match_reason == "title_author":
-            return "Titel und Autor stimmen mit tolino überein."
-        return ("In beiden vorhanden, keine Unterschiede in den "
-                "geprüften Angaben gefunden.")
-    if status == "new_in_calibre":
-        return "Noch nicht in tolino – kann hochgeladen werden."
+        if match_reason == "title_author": return "Titel und Autor stimmen mit tolino überein."
+        return 'In beiden vorhanden, keine Unterschiede in den geprüften Angaben gefunden.'
+    if status == "new_in_calibre": return "Noch nicht in tolino – kann hochgeladen werden."
     return "Nur Metadaten unterscheiden sich – kein erneuter Upload nötig."
 
 
 def _same_comparison_fields(metadata, remote):
-    """True, wenn kein vergleichbares Feld der Cloud-Kopie widerspricht.
-
-    Verglichen wird nur, was beide Seiten liefern. Fehlt auf einer Seite
-    Titel, Autor oder ISBN, blockiert das Feld den Abgleich nicht -- ein
-    fehlender Wert ist kein Unterschied.
-    """
     values = {
         "title": str(metadata.get("title") or ""),
         "authors": str(metadata.get("authors") or ""),
@@ -74,13 +52,10 @@ def _same_comparison_fields(metadata, remote):
     }
     for field, local in values.items():
         remote_value = remote.get(field)
-        if not str(local or "").strip() or not str(remote_value or "").strip():
-            continue
+        if not str(local or "").strip() or not str(remote_value or "").strip(): continue
         if field == "isbn":
-            if normalize_isbn(local) != normalize_isbn(remote_value):
-                return False
-        elif normalize_match_text(local) != normalize_match_text(remote_value):
-            return False
+            if canonical_isbn(local) != canonical_isbn(remote_value): return False
+        elif normalize_match_text(local) != normalize_match_text(remote_value): return False
     return True
 
 
@@ -96,8 +71,7 @@ class ReadState:
     __slots__ = ("known", "cloud", "chosen", "local")
 
     def __init__(self, known=True, cloud=False, chosen=None, local=None):
-        self.known = bool(known)
-        self.cloud = bool(cloud)
+        self.known, self.cloud = bool(known), bool(cloud)
         self.chosen = self.cloud if chosen is None else bool(chosen)
         self.local = local
 
@@ -108,7 +82,6 @@ class ReadState:
 
 
 def _read_flags(tolino_id, read_known, read_ids):
-    """Lesestatus einer Zeile: Cloud-Stand und Auswahl in einem Objekt."""
     is_read = read_known and bool(tolino_id) and str(tolino_id) in read_ids
     return ReadState(known=read_known, cloud=is_read)
 
@@ -125,8 +98,7 @@ class ProgressState:
 
     def __init__(self, known=True, percent=None, current="", last=""):
         self.known = bool(known)
-        self.current = str(current or "").strip()
-        self.last = str(last or "").strip()
+        self.current, self.last = (str(current or '').strip(), str(last or '').strip())
         try:
             value = round(float(percent))
         except (TypeError, ValueError, OverflowError):
@@ -135,10 +107,8 @@ class ProgressState:
 
     @property
     def text(self):
-        if not self.known:
-            return "unbekannt"
-        if self.percent is None:
-            return ""
+        if not self.known: return "unbekannt"
+        if self.percent is None: return ""
         text = "%d %%" % self.percent
         if self.current and self.last:
             text += " · %s/%s" % (self.current, self.last)
@@ -146,16 +116,10 @@ class ProgressState:
 
 
 def _progress_state(tolino_id, progress_known, progress_by_id):
-    """Fortschritt einer Zeile aus der sync-data-Antwort herauslösen."""
-    if not progress_known:
-        return ProgressState(known=False)
-    item = (progress_by_id.get(str(tolino_id))
-            if tolino_id and isinstance(progress_by_id, dict) else None)
-    if not isinstance(item, dict):
-        return ProgressState()
-    return ProgressState(
-        percent=item.get("percent"), current=item.get("current", ""),
-        last=item.get("last", ""))
+    if not progress_known: return ProgressState(known=False)
+    item = progress_by_id.get(str(tolino_id)) if tolino_id and isinstance(progress_by_id, dict) else None
+    if not isinstance(item, dict): return ProgressState()
+    return ProgressState(percent=item.get('percent'), current=item.get('current', ''), last=item.get('last', ''))
 
 
 _READING_STATUSES = frozenset(("identical", "changed"))
@@ -171,59 +135,47 @@ def reading_state(entry):
 
 
 def _matched_reading_rows(comparison):
-    """Yield confirmed rows with both a Calibre and a tolino mapping."""
     for row in comparison or ():
         if (not isinstance(row, dict)
                 or row.get("status") not in _READING_STATUSES):
             continue
         book_id = row.get("book_id")
         tolino_id = str(row.get("tolino_id") or "").strip()
-        if book_id is None or not tolino_id:
-            continue
+        if book_id is None or not tolino_id: continue
         yield row, book_id, tolino_id
 
 
 def _known_reading_values(comparison, key):
-    """Yield (Calibre id, state) for confirmed values of one reading field."""
     for row, book_id, _tolino_id in _matched_reading_rows(comparison):
         value = row.get(key)
-        if value is None or not getattr(value, "known", False):
-            continue
+        if value is None or not getattr(value, "known", False): continue
         yield book_id, value
 
 
 def comparison_read_updates(comparison):
     """Return confirmed (Calibre id, read?) updates for mapped rows."""
-    return [(book_id, bool(read.cloud))
-            for book_id, read in _known_reading_values(comparison, "read")]
+    return [(book_id, bool(read.cloud)) for book_id, read in _known_reading_values(comparison, 'read')]
 
 
 def comparison_progress_updates(comparison):
     """Return confirmed (Calibre id, percent) updates for mapped rows."""
-    return [(book_id, progress.percent)
-            for book_id, progress in _known_reading_values(
-                comparison, "progress")]
+    return [(book_id, progress.percent) for book_id, progress in _known_reading_values(comparison, 'progress')]
 
 
 def store_reading_state(state, comparison):
     """Store confirmed cloud reading values in the queried account state."""
-    if not isinstance(state, dict):
-        return
+    if not isinstance(state, dict): return
     for row, book_id, tolino_id in _matched_reading_rows(comparison):
         key = valid_book_uuid(row.get("uuid"))
-        if not key:
-            continue
+        if not key: continue
         read = row.get("read")
         progress = row.get("progress")
         read_known = bool(read is not None and getattr(read, "known", False))
-        progress_known = bool(progress is not None
-                              and getattr(progress, "known", False))
-        if not (read_known or progress_known):
-            continue
+        progress_known = bool(progress is not None and getattr(progress, 'known', False))
+        if not (read_known or progress_known): continue
         entry = state_entry(state, key, create=True)
         recorded = str(entry.get("tolino_id") or "").strip()
-        if recorded and recorded != tolino_id:
-            continue
+        if recorded and recorded != tolino_id: continue
         entry["tolino_id"] = tolino_id
         entry["calibre_id"] = book_id
         reading = reading_state(entry)
@@ -246,17 +198,14 @@ class _RemoteIndex:
 
     def __init__(self, rows):
         self.rows = rows
-        self.by_tolino_id = {}
-        self.by_isbn = {}
-        self.by_title = {}
-        self.title_counts = {}
+        self.by_tolino_id, self.by_isbn = {}, {}
+        self.by_title, self.title_counts = {}, {}
         for index, row in enumerate(rows):
             self.by_tolino_id.setdefault(row["tolino_id"], []).append(index)
-            row_isbn = normalize_isbn(row["isbn"])
+            row_isbn = canonical_isbn(row["isbn"])
             if row_isbn and is_valid_isbn(row_isbn):
                 self.by_isbn.setdefault(row_isbn, []).append(index)
-            if not row["normalized_title"]:
-                continue
+            if not row["normalized_title"]: continue
             title = row["normalized_title"]
             self.title_counts[title] = self.title_counts.get(title, 0) + 1
             self.by_title.setdefault(title, []).append(index)
@@ -264,7 +213,6 @@ class _RemoteIndex:
 
 def _comparison_row(book_id, title, authors, isbn, tolino_id, status, read,
                     progress, explanation, group=None, **extra):
-    """Common shape of a comparison row; callers add source-specific fields."""
     row = {
         "book_id": book_id,
         "title": title,
@@ -283,18 +231,12 @@ def _comparison_row(book_id, title, authors, isbn, tolino_id, status, read,
 
 def _remote_rows(inventory, read_known, read_ids, progress_known,
                  progress_by_id):
-    """Normalisierte Cloud-Datensätze in Vergleichszeilen umwandeln.
-
-    `inventory()` verwirft jeden Datensatz ohne Kennung, deshalb hat hier
-    jede Zeile eine Cloud-ID und ist ansprechbar.
-    """
     rows = []
     seen = set()
     for record in inventory:
         tolino_id = record["tolino_id"]
         # Derselbe Cloud-Datensatz zweimal geliefert: einmal anzeigen.
-        if tolino_id in seen:
-            continue
+        if tolino_id in seen: continue
         seen.add(tolino_id)
         rows.append(_comparison_row(
             None, record["title"], record["authors"], record["isbn"],
@@ -308,18 +250,10 @@ def _remote_rows(inventory, read_known, read_ids, progress_known,
 
 
 def _reserved_rows(state, remote):
-    """Cloud-Zeilen, die der Zustand bereits einem Buch zuordnet.
-
-    Ohne Reservierung koennte ein frueher ISBN-Treffer die gespeicherte
-    Zuordnung eines spaeteren Buchs beanspruchen; das spaetere Buch wuerde
-    dann erneut hochgeladen.
-    """
     reserved = {}
-    if not isinstance(state, dict):
-        return reserved
+    if not isinstance(state, dict): return reserved
     for key, entry in state.items():
-        stored = (str(entry.get("tolino_id") or "").strip()
-                  if isinstance(entry, dict) else "")
+        stored = str(entry.get('tolino_id') or '').strip() if isinstance(entry, dict) else ''
         for index in remote.by_tolino_id.get(stored, ()) if stored else ():
             reserved.setdefault(index, str(key))
     return reserved
@@ -327,19 +261,11 @@ def _reserved_rows(state, remote):
 
 def _find_remote_match(index, stored_id, local_isbn, title_key,
                        authors, matched, reserved, book_uuid):
-    """Ersten eindeutigen Treffer in der dokumentierten Reihenfolge finden.
+    local_isbn = canonical_isbn(local_isbn)
 
-    Rueckgabe ``(row_index, reason, ambiguous, candidates)``. Ein Treffer
-    verbraucht die Zeile erst beim Aufrufer; mehrere freie Treffer auf
-    denselben Schluessel sind ein Prueffall und werden nicht nach
-    Listenposition ausgewaehlt. Fuer Titel+Autor muss `authors_match`
-    zustimmen: es toleriert Reihenfolge und Initialen («Jane Doe» =
-    «J. Doe»), aber nicht einen anderen Namen.
-    """
     def free(items):
         """Freie Kandidaten; fremde gespeicherte Zuordnungen bleiben tabu."""
-        return [item for item in items if item not in matched
-                and reserved.get(item) in (None, book_uuid)]
+        return [item for item in items if item not in matched and reserved.get(item) in (None, book_uuid)]
 
     attempts = []
     if stored_id:
@@ -353,31 +279,26 @@ def _find_remote_match(index, stored_id, local_isbn, title_key,
             "title_author"))
     for indexes, reason in attempts:
         candidates = free(indexes)
-        if len(candidates) == 1:
-            return candidates[0], reason, False, []
-        if len(candidates) > 1:
-            return None, "ambiguous", True, candidates
+        if len(candidates) == 1: return candidates[0], reason, False, []
+        if len(candidates) > 1: return None, "ambiguous", True, candidates
     return None, "", False, []
 
 
 def _metadata_conflict(remote, authors, local_isbn):
-    """Autor oder ISBN widersprechen sich; die Zuordnung bleibt ungeklärt."""
     remote_authors = remote["authors"]
     if (author_tokens(authors) and author_tokens(remote_authors)
             and not authors_match(authors, remote_authors)):
         return True
-    remote_isbn = normalize_isbn(remote["isbn"])
-    return (is_valid_isbn(local_isbn) and is_valid_isbn(remote_isbn)
-            and local_isbn != remote_isbn)
+    local_isbn = canonical_isbn(local_isbn)
+    remote_isbn = canonical_isbn(remote["isbn"])
+    return is_valid_isbn(local_isbn) and is_valid_isbn(remote_isbn) and (local_isbn != remote_isbn)
 
 
 def _matched_status(metadata, remote, old, selected_format, authors,
                     local_isbn):
-    """Status einer eindeutig zugeordneten Zeile (Dateisignatur zuerst)."""
     # Gleiche Metadaten dürfen eine geänderte Datei nicht verdecken.
     file_changed = _file_changed(metadata, old, selected_format)
-    if _metadata_conflict(remote, authors, local_isbn):
-        return "review", "conflict", file_changed
+    if _metadata_conflict(remote, authors, local_isbn): return "review", "conflict", file_changed
     same_fields = _same_comparison_fields(metadata, remote)
     current_meta_fp = metadata_fingerprint(metadata)
     # Nur ein nach PUT per GET bestaetigter Patch ueberstimmt Inventarwerte.
@@ -393,11 +314,9 @@ def _matched_status(metadata, remote, old, selected_format, authors,
 
 
 def _title_only_match(remote, title_key, matched, disputed):
-    """Title-only rows are hints; they never consume a cloud row."""
     title_candidates = remote.by_title.get(title_key, ()) if title_key else ()
     free_titles = [item for item in title_candidates if item not in matched]
-    if not free_titles:
-        return "new_in_calibre", ""
+    if not free_titles: return "new_in_calibre", ""
     disputed.update(free_titles)
     return ("review", "ambiguous" if len(free_titles) > 1 else "title_only")
 
@@ -417,7 +336,6 @@ def reset_copy_state(entry):
 
 
 def _remember_tolino_match(state, book_uuid, book_id, tolino_id):
-    """Persist a confirmed assignment under the Calibre UUID."""
     entry = state_entry(state, book_uuid, create=True)
     previous = str(entry.get("tolino_id") or "").strip()
     if previous and previous != str(tolino_id):
@@ -433,7 +351,6 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
                           preferred_formats, matched, disputed, read_known,
                           read_ids, progress_known, progress_by_id,
                           read_column=False):
-    """Eine lokale Vergleichszeile -- inklusive einer bestaetigten Zuordnung."""
     # Ignorierte Bücher bleiben zugeordnet, erhalten aber keine Aktion.
     ignored = bool(metadata.get("ignored"))
     book_uuid = valid_book_uuid(metadata.get("uuid"))
@@ -443,10 +360,8 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
     old = state_entry(state, book_uuid)
     stored_id = str(old.get("tolino_id") or "").strip()
     title_key = normalize_title(title)
-    local_formats = normalize_formats(metadata.get("formats"))
-    selected_format = next((fmt for fmt in preferred_formats
-                            if fmt in local_formats), None)
-    local_isbn = normalize_isbn(isbn)
+    selected_format = preferred_format(metadata.get("formats"), preferred_formats)
+    local_isbn = canonical_isbn(isbn)
     remote_index, match_reason, ambiguous, candidates = _find_remote_match(
         remote, stored_id, local_isbn, title_key, authors, matched,
         reserved, book_uuid)
@@ -457,8 +372,7 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
         matched.add(remote_index)
         remote_row = remote.rows[remote_index]
         tolino_id = remote_row["tolino_id"]
-        status, override, file_changed = _matched_status(
-            metadata, remote_row, old, selected_format, authors, local_isbn)
+        status, override, file_changed = _matched_status(metadata, remote_row, old, selected_format, authors, local_isbn)
         if override:
             match_reason = override
         if book_uuid and tolino_id and status != "review":
@@ -467,8 +381,7 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
         status = "review"
         disputed.update(candidates)
     else:
-        status, match_reason = _title_only_match(
-            remote, title_key, matched, disputed)
+        status, match_reason = _title_only_match(remote, title_key, matched, disputed)
 
     row = _comparison_row(
         book_id, title, authors, isbn, tolino_id, status,
@@ -496,16 +409,12 @@ def _review_row(row, status, explanation):
 
 
 def _leftover_remote_row(row, disputed, title_counts, row_index):
-    """Cloud-Zeile, die keine lokale Zeile eindeutig beansprucht hat."""
     if row_index in disputed:
-        return _review_row(row, "review",
-                           "Möglicher Treffer, nicht eindeutig.")
+        return _review_row(row, 'review', 'Möglicher Treffer, nicht eindeutig.')
     if not row["title"]:
-        return _review_row(row, "not_matchable",
-                           "tolino-Datensatz ohne Titel – nicht zuordenbar.")
+        return _review_row(row, 'not_matchable', 'tolino-Datensatz ohne Titel – nicht zuordenbar.')
     if title_counts.get(row["normalized_title"], 0) > 1:
-        return _review_row(row, "duplicate_tolino",
-                           "Titel mehrfach in tolino – nicht automatisch hochladen.")
+        return _review_row(row, 'duplicate_tolino', 'Titel mehrfach in tolino – nicht automatisch hochladen.')
     return row
 
 
@@ -531,14 +440,12 @@ def compare_inventory(metadata_by_id, state, inventory, preferred_formats=(),
     """
     preferred_formats = normalize_formats(preferred_formats)
     read_known = read_ids is not None
-    read_ids = ({str(item) for item in read_ids if str(item or "").strip()}
-                if read_known else set())
+    read_ids = {str(item) for item in read_ids if str(item or '').strip()} if read_known else set()
     progress_known = progress_by_id is not None
     progress_by_id = ({str(key): value for key, value in progress_by_id.items()}
                       if progress_known and isinstance(progress_by_id, dict)
                       else {})
-    rows = _remote_rows(
-        inventory, read_known, read_ids, progress_known, progress_by_id)
+    rows = _remote_rows(inventory, read_known, read_ids, progress_known, progress_by_id)
     remote = _RemoteIndex(rows)
     reserved = _reserved_rows(state, remote)
     matched = set()
@@ -551,8 +458,7 @@ def compare_inventory(metadata_by_id, state, inventory, preferred_formats=(),
             progress_known, progress_by_id, read_column))
     for index, row in enumerate(remote.rows):
         if index not in matched:
-            local_rows.append(_leftover_remote_row(
-                row, disputed, remote.title_counts, index))
+            local_rows.append(_leftover_remote_row(row, disputed, remote.title_counts, index))
     return local_rows
 
 
@@ -584,11 +490,7 @@ def content_fingerprint(metadata, format_name):
     This is not a content hash: equal size and mtime can hide file changes.
     """
     signatures = metadata.get("format_signatures")
-    signature = (str(signatures.get(format_name) or "")
-                 if isinstance(signatures, dict) else "")
-    if not signature:
-        return ""
+    signature = str(signatures.get(format_name) or '') if isinstance(signatures, dict) else ''
+    if not signature: return ""
     value = "%s|%s|%s" % (metadata.get("uuid", ""), format_name, signature)
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-

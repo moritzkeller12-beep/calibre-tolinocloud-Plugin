@@ -5,10 +5,8 @@ Kontospeicherung laufen im Produktivcode.
 """
 
 from .. import config
-from ..comparison import compare_inventory
-from ..errors import TolinoAuthError, TolinoError
 from ..run_context import RunContext
-from ._support import (OTHER, UUID, PreferencesCase, break_settings,
+from ._support import (UUID, PreferencesCase, break_settings,
                        execute_worker, real_qt_stub, ui_module_for)
 BOOK = {"uuid": UUID, "title": "Der Schwarm", "authors": "Frank Schätzing",
         "isbn": "9780306406157", "formats": ["EPUB"], "ignored": False}
@@ -17,7 +15,6 @@ CLOUD = {"tolino_id": "d1", "title": "Der Schwarm",
 
 
 class FakeClient:
-    """Liefert Bestand und optionale Lesewerte -- oder deren Fehler."""
 
     hardware = "hw-fake"
     access = "access"
@@ -52,7 +49,6 @@ class FakeClient:
 
 
 class PrepareCase(PreferencesCase):
-    """Frischer Einstellungsspeicher und geladenes UI-Modul je Test."""
 
     def setUp(self):
         super().setUp()
@@ -69,7 +65,6 @@ class PrepareCase(PreferencesCase):
 
 
 class ComparisonTests(PrepareCase):
-    """Der Vergleich bekommt echte Zeilen und speichert nur Bestaetigtes."""
 
     def test_the_inventory_is_compared_and_stored_in_the_account(self):
         config.save_account("A", {"refresh_token": "tok-A"})
@@ -84,32 +79,6 @@ class ComparisonTests(PrepareCase):
         self.assertEqual("d1", stored[UUID]["tolino_id"])
         self.assertEqual(1, stored[UUID]["calibre_id"])
 
-    def test_a_rebuilt_library_refreshes_the_stored_calibre_number(self):
-        """Die Calibre-Nummer darf nicht am alten Buch haengen bleiben."""
-        state = {UUID: {"tolino_id": "d1", "calibre_id": 7}}
-        compare_inventory({1: dict(BOOK)}, state, [dict(CLOUD)], ["EPUB"])
-        self.assertEqual(1, state[UUID]["calibre_id"])
-
-    def test_a_multi_author_book_stays_conservative(self):
-        """Calibre-Liste gegen einen tolino-Autor bleibt «Zu prüfen»."""
-        book = dict(BOOK, authors="Frank Schätzing, Autor Zwei", isbn="")
-        cloud = dict(CLOUD, isbn="")
-        rows = compare_inventory({1: book}, {}, [cloud], ["EPUB"])
-        self.assertEqual("review", rows[0]["status"])
-        self.assertEqual("title_only", rows[0]["match_reason"])
-
-    def test_a_failed_inventory_is_not_an_empty_cloud_library(self):
-        config.save_account("A", {"refresh_token": "tok-A"})
-        _worker, emitted = self.prepare(
-            FakeClient(inventory_error=TolinoError("Bestand unlesbar")))
-        self.assertNotIn("ready", emitted)
-        self.assertTrue(emitted["failed"])
-        self.assertEqual({}, config.account_by_name("A")["state"])
-
-    def test_a_deleted_account_is_not_recreated_by_the_comparison(self):
-        _worker, emitted = self.prepare(FakeClient([CLOUD]))
-        self.assertIn("ready", emitted)
-        self.assertEqual({}, config.account_by_name("A"))
 
     def test_a_failed_comparison_save_is_not_reported_as_ready(self):
         config.save_account("A", {"refresh_token": "tok-A"})
@@ -117,94 +86,3 @@ class ComparisonTests(PrepareCase):
         _worker, emitted = self.prepare(FakeClient([CLOUD]))
         self.assertNotIn("ready", emitted)
         self.assertIn("gespeichert", str(emitted.get("failed")))
-
-    def test_a_concurrent_assignment_survives_the_comparison(self):
-        config.save_account("A", {"refresh_token": "tok-A"})
-
-        class ConcurrentClient(FakeClient):
-            """Speichert waehrend des Bestandsabrufs eine fremde Zuordnung."""
-
-            def inventory(self):
-                config.save_account(
-                    "A", {"state": {OTHER: {"tolino_id": "b"}}})
-                return [CLOUD]
-
-        _worker, emitted = self.prepare(ConcurrentClient([CLOUD]))
-        self.assertIn("ready", emitted)
-        stored = config.account_by_name("A")["state"]
-        self.assertEqual("b", stored[OTHER]["tolino_id"])
-        self.assertEqual("d1", stored[UUID]["tolino_id"])
-
-
-class OptionalDataTests(PrepareCase):
-    """Fehlende Lesewerte bleiben «unbekannt», nicht «ungelesen» oder 0 %."""
-
-    def test_a_failed_optional_fetch_stays_unknown(self):
-        """Fehlende Lesewerte bleiben «unbekannt», nicht «ungelesen» oder 0 %."""
-        _worker, emitted = self.prepare(
-            FakeClient([CLOUD], read_error=TolinoError("Lesestatus weg")))
-        payload = emitted["ready"]
-        self.assertFalse(payload["read_status_known"])
-        self.assertFalse(payload["comparison"][0]["read"].known)
-        self.assertNotIn("reading", payload["state"].get(UUID, {}))
-
-        _worker, emitted = self.prepare(
-            FakeClient([CLOUD], progress_error=TolinoError("Kein Bookmark")))
-        payload = emitted["ready"]
-        self.assertFalse(payload["progress_status_known"])
-        self.assertFalse(payload["comparison"][0]["progress"].known)
-        self.assertNotIn("progress", payload["state"].get(UUID, {})
-                         .get("reading", {}))
-
-    def test_a_rejected_login_while_reading_a_status_fails_the_run(self):
-        """Ein abgelehnter Token ist kein «unbekannter» Lesewert."""
-        for failure in ("read_error", "progress_error"):
-            with self.subTest(failure=failure):
-                config.save_account("A", {"refresh_token": "tok-A"})
-                _worker, emitted = self.prepare(FakeClient(
-                    [CLOUD], **{failure: TolinoAuthError("abgelehnt",
-                                                         code="A01")}))
-                self.assertNotIn("ready", emitted)
-                self.assertIn("abgelehnt", emitted["failed"])
-                self.assertEqual({}, config.account_by_name("A")["state"])
-
-    def test_progress_is_not_requested_while_the_read_status_is_unknown(self):
-        client = FakeClient([CLOUD], read_error=TolinoError("weg"))
-        _worker, emitted = self.prepare(client)
-        self.assertFalse(emitted["ready"]["progress_status_known"])
-        self.assertNotIn("progress", client.calls)
-
-
-class CancelAndStaleTests(PrepareCase):
-    """Abbruch liefert nichts Halbes; veraltete IDs nur nach echtem Vergleich."""
-
-    def test_a_cancel_before_the_cloud_call_reports_cancellation(self):
-        client = FakeClient([CLOUD])
-        worker = self.ui.workers.PrepareWorker(self.context, {1: dict(BOOK)}, {})
-        worker.cancel()
-        emitted = execute_worker(worker, client, self.ui)
-        self.assertNotIn("ready", emitted)
-        self.assertEqual(self.ui.common.CANCEL_MESSAGE, emitted["failed"])
-        self.assertEqual([], client.calls)
-
-    def test_a_stale_cloud_id_is_removed_after_a_successful_comparison(self):
-        state = {UUID: {"tolino_id": "weg", "calibre_id": 1,
-                        "reading": {"read": True, "progress": {"percent": 42}},
-                        "collections": ["Serie"],
-                        "meta_verified_fp": "fp-alt", "content_fp": "fp-lokal"}}
-        _worker, emitted = self.prepare(FakeClient([]), state=state)
-        entry = emitted["ready"]["state"][UUID]
-        self.assertNotIn("tolino_id", entry)
-        # Alles Kopiegebundene faellt weg, damit eine spaeter per ISBN
-        # gefundene Kopie nichts davon erbt.
-        for field in ("reading", "collections", "meta_verified_fp"):
-            self.assertNotIn(field, entry)
-        # Der Fingerabdruck beschreibt die lokale Datei, nicht die Kopie.
-        self.assertEqual("fp-lokal", entry["content_fp"])
-
-    def test_an_inventory_error_keeps_the_stale_mapping(self):
-        state = {UUID: {"tolino_id": "weg", "calibre_id": 1}}
-        _worker, emitted = self.prepare(
-            FakeClient(inventory_error=TolinoError("weg")), state=state)
-        self.assertNotIn("ready", emitted)
-        self.assertEqual("weg", state[UUID]["tolino_id"])

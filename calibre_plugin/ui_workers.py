@@ -4,20 +4,17 @@ from collections import Counter
 from functools import partial
 
 from qt.core import QObject, pyqtSignal
-from .ui_common import (CANCEL_MESSAGE, OP_FAILED, OP_NOT_STARTED, OP_SKIPPED,
-                        OP_SUCCEEDED, OUTCOME_BY_KIND, OUTCOME_ZERO)
+from .ui_common import CANCEL_MESSAGE, OP_FAILED, OP_NOT_STARTED, OP_SKIPPED, OP_SUCCEEDED, OUTCOME_BY_KIND, OUTCOME_ZERO
 from .token_vault import TOKEN_VAULT
 from .config import (account_by_name, account_secrets, load_state, save_state)
 from .errors import SETTINGS_WRITE_DETAIL
-from .planning import (local_metadata, plan_collection_updates,
-                       remember_collection)
+from .planning import local_metadata, plan_collection_updates, remember_collection
 from .comparison import (compare_inventory, content_fingerprint,
                          metadata_fingerprint, reading_state,
                          reset_copy_state, store_reading_state)
 from .identifiers import display_title, state_entry, valid_book_uuid
 from .library import image_suffix
-from .tolino import (TolinoApiError, TolinoAuthError, TolinoError, log_warning,
-                     report_error, sanitize_error)
+from .tolino import TolinoApiError, TolinoAuthError, TolinoError, log_warning, report_error, sanitize_error
 
 
 class _CancellableWorker(QObject):
@@ -41,8 +38,7 @@ class SyncWorker(_CancellableWorker):
         # Alle Schreibvorgänge gehören zum Startkonto dieses Laufs.
         self.context = context
         self.account_name = self.context.account_name
-        self.jobs = list(jobs or ())
-        self.removals = list(removals or ())
+        self.jobs, self.removals = list(jobs or ()), list(removals or ())
         self.meta_updates = list(meta_updates or ())
         self.series_map = dict(series_map or {})
         # (tolino-ID, Calibre-Nummer, gelesen?) je ausdrücklich gewählter
@@ -54,9 +50,7 @@ class SyncWorker(_CancellableWorker):
             if isinstance(change, (tuple, list)) and len(change) >= 3
             and (tolino_id := str(change[0] or "").strip())
         ]
-        self.titles = {str(key): str(value)
-                       for key, value in (titles or {}).items()
-                       if value}
+        self.titles = {str(key): str(value) for key, value in (titles or {}).items() if value}
         self.metadata_by_uuid = {
             str(item["uuid"]): item
             for item in (metadata or {}).values()
@@ -67,19 +61,12 @@ class SyncWorker(_CancellableWorker):
         snapshot = state if isinstance(state, dict) else {}
         self.state = copy.deepcopy(snapshot)
         self._state_base = copy.deepcopy(snapshot)
-        self.updates = []
-        # (Calibre-Nummer, gelesen?) je bestätigter Cloud-Änderung;
-        # ``None`` leert die Spalte für eine neue Kopie.
-        self.read_updates = []
+        self.updates, self.read_updates = [], []
         # (Calibre-Nummer, None) für Kopien ohne alten Lesefortschritt.
-        self.progress_updates = []
-        self.operations = []
+        self.progress_updates, self.operations = [], []
         # Laufzustand: Client, Fortschritt und der Plan dieses Laufs.
-        self._client = None
-        self._done = 0
-        self._total = 0
-        self.outcome = dict(OUTCOME_ZERO, cancelled=False,
-                            operations=self.operations)
+        self._client, self._done, self._total = None, 0, 0
+        self.outcome = dict(OUTCOME_ZERO, cancelled=False, operations=self.operations)
 
     # Abgeleitet statt gepflegt: `_drop_replaced_read_changes()` kürzt
     # `read_changes`, beide Listen müssen dann nicht nachgezogen werden.
@@ -92,15 +79,8 @@ class SyncWorker(_CancellableWorker):
         return [change[0] for change in self.read_changes if not change[2]]
 
     def _label(self, book_uuid, book_id=None, title=""):
-        """Sichtbarer Name eines Buchs: Titel, sonst «Buch <Nummer>».
-
-        Titel kommen aus dem Plan (`titles_for`); der Zustand liefert nur
-        noch die Calibre-Nummer, wenn der Aufrufer keine kennt.
-        """
-        text = (str(title or "").strip()
-                or self.titles.get(str(book_uuid), ""))
-        entry = (self.state.get(str(book_uuid))
-                 if isinstance(self.state, dict) else None)
+        text = str(title or '').strip() or self.titles.get(str(book_uuid), '')
+        entry = self.state.get(str(book_uuid)) if isinstance(self.state, dict) else None
         if book_id is None and isinstance(entry, dict):
             book_id = entry.get("calibre_id")
         return display_title(text, book_id)
@@ -111,63 +91,36 @@ class SyncWorker(_CancellableWorker):
         return operation
 
     def _finish_operation(self, operation, status, **extra):
-        """Den Status am Schritt fortschreiben; gezählt wird am Abschluss."""
         if operation is not None:
             operation.update(extra, status=status)
 
     def _refresh_counts(self):
-        """Ergebnis EINMAL aus allen Operationen neu berechnen."""
         kinds, states = Counter(), Counter()
         for operation in self.operations:
             states[operation["status"]] += 1
             if operation["status"] == OP_SUCCEEDED:
                 kinds[operation["kind"]] += int(operation.get("count") or 1)
-        self.outcome.update({key: kinds[kind]
-                             for kind, key in OUTCOME_BY_KIND.items()})
-        self.outcome.update(skipped=states[OP_SKIPPED],
-                            failed=states[OP_FAILED],
-                            cancelled=bool(self.cancelled))
+        self.outcome.update({key: kinds[kind] for kind, key in OUTCOME_BY_KIND.items()})
+        self.outcome.update(skipped=states[OP_SKIPPED], failed=states[OP_FAILED], cancelled=bool(self.cancelled))
 
     def _fail(self, operation, exc, fatal=False):
-        """Einen Schritt als gescheitert zaehlen; `fatal` beendet den Lauf.
-
-        Ein fehlendes Cover oder eine einzelne Datei darf die uebrigen
-        Buecher nicht verhindern. Nur eine beschädigte Anmeldung/Sitzung ist
-        fatal: danach liefert jeder weitere Aufruf denselben Fehler. Der
-        Grund steht am Schritt (fuer den Abschlussbericht) und im Log -- ohne
-        Zugangsdaten.
-        """
-        detail = sanitize_error(exc, account_secrets(self.account_name) + (
-            self._client.access if self._client else None,))
+        detail = sanitize_error(exc, account_secrets(self.account_name) + (self._client.access if self._client else None,))
         code = getattr(exc, "code", "") if isinstance(exc, TolinoError) else ""
         if code and "(Code %s)" % code not in detail:
             detail += " (Code %s)" % code
         self._finish_operation(operation, OP_FAILED, error=detail)
-        log_warning("Schritt gescheitert (%s): %s"
-                    % ((operation or {}).get("label") or "?", detail))
-        if fatal and isinstance(exc, TolinoAuthError):
-            raise exc
+        log_warning('Schritt gescheitert (%s): %s' % ((operation or {}).get('label') or '?', detail))
+        if fatal and isinstance(exc, TolinoAuthError): raise exc
 
     def _checkpoint(self):
-        """Abbruch nur intern signalisieren: `run()` sendet das Ende."""
-        if self.cancelled:
-            raise _SyncCancelled()
+        if self.cancelled: raise _SyncCancelled()
 
     def _advance(self, text=None):
-        """Einen Schritt zaehlen; `text` meldet ihn mit dem neuen Stand."""
         self._done += 1
         if text is not None:
             self.progress.emit(self._done, self._total, text)
 
     def _step(self, operation, text, action, finish=None):
-        """Einen Schritt ausfuehren: Abbruch pruefen, melden, verbuchen.
-
-        `action` laeuft genau einmal. Ein Fehler wird am Schritt gezaehlt
-        (fatale Fehler gehen weiter nach oben) und der Aufrufer entscheidet,
-        ob der Lauf weitergeht. `finish` verbucht den Erfolg mit dem Ergebnis
-        von `action`; ohne Angabe gilt der Schritt als gelungen.
-        Rueckgabe: ``(ok, Ergebnis)``.
-        """
         self._checkpoint()
         self.progress.emit(self._done, self._total, text)
         try:
@@ -181,23 +134,21 @@ class SyncWorker(_CancellableWorker):
             finish(result)
         return True, result
 
-    def _persist_state(self):
-        """Den Zustand des Kontos sofort sichern.
-
-        Nach jedem Upload ist die Tolino-ID nicht mehr rueckgaengig zu
-        machen; ohne gesicherten Zustand darf der Lauf nicht weitergehen,
-        sonst wuerde die ersetzte Kopie geloescht, obwohl die neue ID
-        nirgends steht.
-        """
-        if not self.account_name:
-            return
+    def _run_phase(self, operations, step):
+        changed = False
         try:
-            stored = save_state(self.account_name, self.state,
-                                self._state_base)
+            for operation in operations:
+                changed = step(operation) or changed
+        finally:
+            if changed: self._persist_state()
+
+    def _persist_state(self):
+        if not self.account_name: return
+        try:
+            stored = save_state(self.account_name, self.state, self._state_base)
             detail = ""
         except Exception as exc:
-            stored, detail = False, sanitize_error(
-                exc, account_secrets(self.account_name))
+            stored, detail = (False, sanitize_error(exc, account_secrets(self.account_name)))
         if not stored:
             raise TolinoError(
                 "Der Sync-Zwischenstand konnte nicht gespeichert werden. "
@@ -213,18 +164,8 @@ class SyncWorker(_CancellableWorker):
         self._state_base = copy.deepcopy(self.state)
 
     def _copy_is_gone(self, deliverable_id):
-        """Steht die Kopie noch in der Cloud? Unlesbar heisst: Fehler behalten.
-
-        Nach einem mehrdeutigen Löschfehler zaehlt nur ein JETZT gelesener
-        Bestand: ein frueher gemerkter Stand koennte die Kopie noch enthalten,
-        obwohl sie nicht mehr da ist -- oder umgekehrt. Fehlt sie im lesbaren
-        Bestand, war nichts zu loeschen; ist er unlesbar, bleibt der Fehler.
-        """
         try:
-            cloud_ids = {
-                str(record.get("tolino_id"))
-                for record in self._client.inventory()
-                if isinstance(record, dict)}
+            cloud_ids = {str(record.get('tolino_id')) for record in self._client.inventory() if isinstance(record, dict)}
         except TolinoAuthError:
             # Eine abgelehnte Anmeldung heisst nicht «schon geloescht»: der
             # Lauf muss daran scheitern, statt die Loeschung zu ueberspringen.
@@ -234,31 +175,21 @@ class SyncWorker(_CancellableWorker):
         return str(deliverable_id) not in cloud_ids
 
     def _delete_or_skip(self, deliverable_id):
-        """Return False when the cloud copy is already gone.
-
-        Die Cloud meldet eine unbekannte Kennung je nach Endpunkt mit 404
-        oder mit 400 ohne Text. Der Bestand entscheidet: fehlt die Kopie,
-        war nichts zu loeschen; steht sie noch da, bleibt es ein Fehler.
-        """
         try:
             self._client.delete(deliverable_id)
         except TolinoApiError as exc:
             text = (str(exc) + " " + str(exc.detail)).casefold()
-            if exc.code != "N03":
-                raise
-            if "http 404" in text or self._copy_is_gone(deliverable_id):
-                return False
+            if exc.code != "N03": raise
+            if "http 404" in text or self._copy_is_gone(deliverable_id): return False
             raise
         return True
 
     def _finish_delete(self, operation, deleted):
-        """Eine Löschoperation als erfolgreich oder übersprungen verbuchen."""
         self._finish_operation(
             operation, OP_SUCCEEDED if deleted else OP_SKIPPED,
             **({} if deleted else {"reason": "nicht mehr in der Cloud"}))
 
     def _plan_operations(self):
-        """Plan selected actions; collections are added after uploads."""
         self.meta_ops = []
         for update in self.meta_updates:
             fields = update.fields or {}
@@ -287,17 +218,12 @@ class SyncWorker(_CancellableWorker):
         self.unread_op = (self._add_operation(
             "unread", "Als ungelesen markieren",
             count=len(self.read_unmarks)) if self.read_unmarks else None)
-        self._total = sum(map(len, (self.meta_ops, self.upload_ops,
-                                    self.delete_ops)))
+        self._total = sum(map(len, (self.meta_ops, self.upload_ops, self.delete_ops)))
         self._total += bool(self.read_op) + bool(self.unread_op)
 
     def _remove_replaced_copy(self, job):
-        """Delete the explicitly replaced cloud copy without a preflight read."""
-        if not job.old_id:
-            return
-        operation = self._add_operation(
-            "delete", "Alte Kopie löschen: %s" % job.label(),
-            book_uuid=job.book_uuid)
+        if not job.old_id: return
+        operation = self._add_operation('delete', 'Alte Kopie löschen: %s' % job.label(), book_uuid=job.book_uuid)
         try:
             deleted = self._delete_or_skip(job.old_id)
         except Exception as exc:
@@ -306,10 +232,8 @@ class SyncWorker(_CancellableWorker):
             self._finish_delete(operation, deleted)
 
     def _run_deletions(self):
-        """Execute only the deletions explicitly selected by the user."""
         for book_uuid, tolino_id, operation in self.delete_ops:
-            label = self._label(book_uuid, None,
-                                self.titles.get(str(tolino_id), ""))
+            label = self._label(book_uuid, None, self.titles.get(str(tolino_id), ''))
             ok, deleted = self._step(
                 operation, "Lösche aus tolino: %s" % label,
                 partial(self._delete_or_skip, tolino_id),
@@ -318,8 +242,7 @@ class SyncWorker(_CancellableWorker):
                 self._advance()
                 continue
             entry = self.state.get(book_uuid)
-            recorded = (str(entry.get("tolino_id") or "")
-                        if isinstance(entry, dict) else "")
+            recorded = str(entry.get('tolino_id') or '') if isinstance(entry, dict) else ''
             if book_uuid and (not recorded or recorded == str(tolino_id)):
                 if isinstance(entry, dict) and entry.get("calibre_id") is not None:
                     self.updates.append((entry.get("calibre_id"), ""))
@@ -328,39 +251,28 @@ class SyncWorker(_CancellableWorker):
             self._advance("Erledigt: %s" % label if deleted else None)
 
     def _drop_replaced_read_changes(self):
-        """Nur die Kopie markieren, auf die der Lesestatus noch zeigt.
-
-        Ein Ersetzen-Upload vergibt eine neue tolino-ID, eine Löschung
-        entfernt den Zustand: der Lesestatus aus dem Vergleich meint dann
-        eine Kopie, die es in der Cloud nicht mehr gibt.
-        """
         kept = []
         for change in self.read_changes:
             tolino_id, _book_id, _wanted, book_uuid = change
             if book_uuid:
                 entry = self.state.get(book_uuid)
-                recorded = (str(entry.get("tolino_id") or "").strip()
-                            if isinstance(entry, dict) else "")
-                if recorded != tolino_id:
-                    continue
+                recorded = str(entry.get('tolino_id') or '').strip() if isinstance(entry, dict) else ''
+                if recorded != tolino_id: continue
             kept.append(change)
         self.read_changes = kept
 
     def _run_read_marks(self, read_op, unread_op):
-        """Ausgewählten Lesestatus übertragen."""
         self._drop_replaced_read_changes()
         actions = (
             (read_op, self.read_marks, True, "Als gelesen markiert"),
             (unread_op, self.read_unmarks, False, "Als ungelesen markiert"),
         )
         for operation, book_ids, finished, done_text in actions:
-            if operation is None:
-                continue
+            if operation is None: continue
             operation["count"] = len(book_ids)
             if not book_ids:
                 # Die Kopie wurde in diesem Lauf ersetzt oder gelöscht.
-                self._finish_operation(operation, OP_SKIPPED,
-                                       reason="Kopie ersetzt oder gelöscht")
+                self._finish_operation(operation, OP_SKIPPED, reason='Kopie ersetzt oder gelöscht')
                 self._advance()
                 continue
             ok, _result = self._step(
@@ -370,8 +282,7 @@ class SyncWorker(_CancellableWorker):
             if ok:
                 stored = False
                 for _tolino, book_id, wanted, book_uuid in self.read_changes:
-                    if wanted is not finished:
-                        continue
+                    if wanted is not finished: continue
                     if book_id is not None:
                         self.read_updates.append((book_id, finished))
                     stored = self._store_read_state(book_uuid, finished) or stored
@@ -381,19 +292,15 @@ class SyncWorker(_CancellableWorker):
             self._advance()
 
     def _store_read_state(self, book_uuid, finished):
-        """Bestätigten Lesestatus im Account-State dieses Laufs sichern."""
         key = valid_book_uuid(book_uuid)
-        if not key:
-            return False
+        if not key: return False
         entry = state_entry(self.state, key, create=True)
         reading = reading_state(entry)
-        if reading.get("read") is bool(finished):
-            return False
+        if reading.get("read") is bool(finished): return False
         reading["read"] = bool(finished)
         return True
 
     def _load_collection_pairs(self, collection_ops):
-        """Cloud-Zuordnungen lesen; ein Fehler zaehlt jede Aktion als beendet."""
         try:
             return self._client.collection_pairs()
         except Exception as exc:
@@ -403,12 +310,10 @@ class SyncWorker(_CancellableWorker):
                 self._fail(operation, exc, fatal=True)
                 # Auch ein gescheiterter Schritt ist abgeschlossen; sonst
                 # bliebe der Fortschrittsbalken am Beginn der Phase stehen.
-                self._advance("Fehlgeschlagen: %s"
-                              % (operation.get("label") or "Sammlung"))
+                self._advance('Fehlgeschlagen: %s' % (operation.get('label') or 'Sammlung'))
             return None
 
     def _plan_collection_operations(self):
-        """Offene Serienzuordnungen als Operationen vormerken."""
         self.collection_ops = []
         for book_uuid, tolino_id, series in plan_collection_updates(
                 self.series_map, self.state):
@@ -420,78 +325,60 @@ class SyncWorker(_CancellableWorker):
         self._total += len(self.collection_ops)
 
     def _run_collections(self):
-        """Serien → Cloud-Sammlungen: nur die offenen Zuordnungen."""
-        if not self.collection_ops:
-            return
+        if not self.collection_ops: return
         known = self._load_collection_pairs(self.collection_ops)
-        revision = None
-        changed = False
+        revision = [None]
         # Ohne Bestand ist keine Zuordnung möglich: dann startet kein
         # Schritt -- auch kein Checkpoint.
-        try:
-            for book_uuid, tolino_id, series, operation in (
-                    self.collection_ops if known is not None else ()):
-                if (tolino_id, series) in known:
-                    self._checkpoint()  # Skip-Zweig läuft nicht durch _step().
-                    remember_collection(self.state, book_uuid, series)
-                    self._finish_operation(operation, OP_SKIPPED,
-                                           reason="schon in der Cloud")
-                    changed = True
-                    self._advance()
-                    continue
-
-                ok, new_revision = self._step(
-                    operation, "Serie in der Cloud: %s" % series,
-                    partial(self._client.add_to_collection, tolino_id, series,
-                            revision=revision))
-                if not ok:
-                    # Nach einem Fehler ist die Revision nicht mehr verlaesslich.
-                    revision = None
-                    self._advance()
-                    continue
-
-                revision = new_revision
-                known.add((tolino_id, series))
-                remember_collection(self.state, book_uuid, series)
-                changed = True
-                self._advance()
-        finally:
-            # Auch ein Abbruch oder Auth-Fehler behaelt die bestaetigten
-            # Zuordnungen; sonst stehen sie nur im Speicher.
-            if changed:
-                self._persist_state()
+        if known is not None:
+            self._run_phase(self.collection_ops, partial(self._collection_step, known, revision))
         self.progress.emit(self._done, self._total, "Serien geprüft")
 
-    def _run_metadata_updates(self, operations):
-        """Apply selected metadata patches and persist their confirmed state."""
-        changed = False
-        try:
-            for record, operation in operations:
-                ok, _result = self._step(
-                    operation,
-                    "Metadaten: %s" % self._label(
-                        record.book_uuid, record.book_id,
-                        (record.fields or {}).get("title")),
-                    partial(self._client.update_metadata, record.tolino_id,
-                            record.fields))
-                if not ok:
-                    self._advance()
-                    continue
-                entry = self.state.get(record.book_uuid)
-                metadata = self.metadata_by_uuid.get(record.book_uuid)
-                if isinstance(entry, dict) and metadata:
-                    entry["meta_verified_fp"] = metadata_fingerprint(metadata)
-                self.updates.append((record.book_id, record.tolino_id))
-                changed = True
-                self._advance()
-        finally:
-            # Einmal je Phase statt je Buch -- und auch nach Abbruch oder
-            # Auth-Fehler, damit der Patch nicht nur im Speicher steht.
-            if changed:
-                self._persist_state()
+    def _collection_step(self, known, revision, item):
+        book_uuid, tolino_id, series, operation = item
+        current = revision[0]
+        if (tolino_id, series) in known:
+            self._checkpoint()  # Skip-Zweig läuft nicht durch _step().
+            remember_collection(self.state, book_uuid, series)
+            self._finish_operation(operation, OP_SKIPPED, reason='schon in der Cloud')
+            self._advance()
+            return True
+        ok, new_revision = self._step(
+            operation, "Serie in der Cloud: %s" % series,
+            partial(self._client.add_to_collection, tolino_id, series,
+                    revision=current))
+        if not ok:
+            # Nach einem Fehler ist die Revision nicht mehr verlaesslich.
+            revision[0] = None
+            self._advance()
+            return False
+        revision[0] = new_revision
+        known.add((tolino_id, series))
+        remember_collection(self.state, book_uuid, series)
+        self._advance()
+        return True
+
+    def _metadata_step(self, item):
+        record, operation = item
+        ok, _result = self._step(
+            operation,
+            "Metadaten: %s" % self._label(
+                record.book_uuid, record.book_id,
+                (record.fields or {}).get("title")),
+            partial(self._client.update_metadata, record.tolino_id,
+                    record.fields))
+        if not ok:
+            self._advance()
+            return False
+        entry = self.state.get(record.book_uuid)
+        metadata = self.metadata_by_uuid.get(record.book_uuid)
+        if isinstance(entry, dict) and metadata:
+            entry["meta_verified_fp"] = metadata_fingerprint(metadata)
+        self.updates.append((record.book_id, record.tolino_id))
+        self._advance()
+        return True
 
     def _run_uploads(self, operations):
-        """Upload selected books and preserve each successful partial result."""
         for job, operation in operations:
             ok, new_id = self._step(
                 operation,
@@ -502,14 +389,12 @@ class SyncWorker(_CancellableWorker):
                 continue
             # Die neue Cloud-Kopie startet ungelesen und ohne Sammlungen;
             # alles Kopiegebundene der ersetzten Kopie faellt weg.
-            entry = reset_copy_state(
-                dict(state_entry(self.state, job.book_uuid)))
+            entry = reset_copy_state(dict(state_entry(self.state, job.book_uuid)))
             entry.update({"tolino_id": new_id, "calibre_id": job.book_id})
             self.state[job.book_uuid] = entry
             metadata = self.metadata_by_uuid.get(job.book_uuid)
             if metadata:
-                entry["content_fp"] = content_fingerprint(
-                    metadata, job.format_name)
+                entry['content_fp'] = content_fingerprint(metadata, job.format_name)
             self.updates.append((job.book_id, new_id))
             # Die neue Kopie hat weder den Lesestatus noch den Fortschritt
             # der ersetzten Kopie; beide Calibre-Spalten werden geleert.
@@ -521,12 +406,9 @@ class SyncWorker(_CancellableWorker):
             replaced = bool(job.old_id) and str(job.old_id) != str(new_id)
             if job.cover:
                 try:
-                    self._client.upload_cover(new_id, job.cover,
-                                              image_suffix(job.cover))
+                    self._client.upload_cover(new_id, job.cover, image_suffix(job.cover))
                 except Exception as exc:
-                    cover_op = self._add_operation(
-                        "cover", "Buchcover: %s" % job.label(),
-                        book_uuid=job.book_uuid)
+                    cover_op = self._add_operation('cover', 'Buchcover: %s' % job.label(), book_uuid=job.book_uuid)
                     self._fail(cover_op, exc, fatal=True)
             # Liefert tolino beim Ersetzen dieselbe ID, ist das die neue
             # Kopie -- sie darf nicht als «alte» gelöscht werden.
@@ -538,7 +420,7 @@ class SyncWorker(_CancellableWorker):
         try:
             self._client = TOKEN_VAULT.login(self.account_name)
             self._plan_operations()
-            self._run_metadata_updates(self.meta_ops)
+            self._run_phase(self.meta_ops, self._metadata_step)
             self._run_uploads(self.upload_ops)
             self._run_deletions()
             self._run_read_marks(self.read_op, self.unread_op)
@@ -580,23 +462,19 @@ class LocalMetadataWorker(_CancellableWorker):
 
     def __init__(self, database, context, state=None):
         _CancellableWorker.__init__(self)
-        self.database = database
-        self.context = context
+        self.database, self.context = database, context
         self.state = state
 
     def run(self):
         try:
             metadata = local_metadata(self.database, self.context)
         except Exception as exc:
-            self.failed.emit(
-                CANCEL_MESSAGE if self.cancelled else report_error(
-                    exc, "Bibliothek", self.context.secrets()))
+            self.failed.emit(CANCEL_MESSAGE if self.cancelled else report_error(exc, 'Bibliothek', self.context.secrets()))
             return
         if self.cancelled:
             self.failed.emit(CANCEL_MESSAGE)
             return
-        self.ready.emit({"context": self.context, "metadata": metadata,
-                         "state": self.state})
+        self.ready.emit({'context': self.context, 'metadata': metadata, 'state': self.state})
 
 
 class PrepareWorker(_CancellableWorker):
@@ -612,62 +490,40 @@ class PrepareWorker(_CancellableWorker):
 
     def __init__(self, context, metadata, state=None, lock_timeout=5):
         _CancellableWorker.__init__(self)
-        self.context = context
-        self.metadata = metadata
+        self.context, self.metadata = context, metadata
         # Ausgangszustand des Kontos; der Worker kopiert ihn vor dem
         # Vergleich, damit nichts Unbestaetigtes in den Einstellungen landet.
-        self.state = state
-        self.lock_timeout = lock_timeout
+        self.state, self.lock_timeout = state, lock_timeout
         self.account_name = self.context.account_name
 
     def _stop_requested(self):
-        """Abbruch melden und True liefern -- ein Muster für alle Schritte."""
-        if not self.cancelled:
-            return False
+        if not self.cancelled: return False
         self.failed.emit(CANCEL_MESSAGE)
         return True
 
     def _load_comparison_state(self):
-        """Load the state and snapshot it before comparison.
-
-        `load_state` may return the preferences mapping unchanged. Only the
-        working state is copied; the original snapshot stays untouched.
-        """
         original = load_state(self.state)
         working = copy.deepcopy(original)
         return working, original
 
     def _load_optional(self, label, loader):
-        """Optionale Cloud-Daten laden; ein Fehler bleibt «unbekannt».
-
-        Eine abgelehnte Anmeldung ist kein fehlender Lesewert: der Token
-        kann dabei geloescht worden sein, der Nutzer muss sich neu anmelden.
-        Sie wird deshalb weitergeworfen und der Vergleich scheitert -- sonst
-        meldete die Vorbereitung «bereit» mit einem ungueltigen Zugang.
-        """
         try:
             return loader(), True
         except TolinoAuthError:
             raise
         except Exception as exc:
-            log_warning("%s konnte nicht geladen werden: %s"
-                        % (label, sanitize_error(
-                            exc, self.context.secrets())))
+            log_warning('%s konnte nicht geladen werden: %s' % (label, sanitize_error(exc, self.context.secrets())))
             return None, False
 
     def _load_inventory(self, client):
-        """Load inventory, read status and progress without hiding failures."""
         inventory = client.inventory()
-        read_ids, read_known = self._load_optional(
-            "Lesestatus", client.read_ids)
+        read_ids, read_known = self._load_optional('Lesestatus', client.read_ids)
         progress_by_id, progress_known = None, False
         if read_known:
-            progress_by_id, progress_known = self._load_optional(
-                "Lesefortschritt", client.progress_by_id)
+            progress_by_id, progress_known = self._load_optional('Lesefortschritt', client.progress_by_id)
         return inventory, read_ids, read_known, progress_by_id, progress_known
 
     def _build_comparison(self, state, inventory, read_ids, progress_by_id):
-        """Build comparison rows and drop stale cloud IDs from state."""
         columns = self.context.columns
         comparison = compare_inventory(
             self.metadata, state, inventory, self.context.preferred_formats,
@@ -694,28 +550,21 @@ class PrepareWorker(_CancellableWorker):
         try:
             state, original_state = self._load_comparison_state()
             self.progress.emit("Verbinde mit tolino …")
-            client = TOKEN_VAULT.login(self.account_name,
-                                       lock_timeout=self.lock_timeout)
-            if self._stop_requested():
-                return
+            client = TOKEN_VAULT.login(self.account_name, lock_timeout=self.lock_timeout)
+            if self._stop_requested(): return
             self.progress.emit("Lade Cloud-Bestand …")
-            (inventory, read_ids, read_known,
-             progress_by_id, progress_known) = self._load_inventory(client)
-            if self._stop_requested():
-                return
+            inventory, read_ids, read_known, progress_by_id, progress_known = self._load_inventory(client)
+            if self._stop_requested(): return
             self.progress.emit("Vergleiche Bibliothek …")
-            comparison = self._build_comparison(
-                state, inventory, read_ids, progress_by_id)
-            if self._stop_requested():
-                return
+            comparison = self._build_comparison(state, inventory, read_ids, progress_by_id)
+            if self._stop_requested(): return
             store_reading_state(state, comparison)
             if state != original_state:
                 # Alle Vergleichsänderungen (IDs, alte Kopien, Lesewerte) in
                 # EINEM Schreibvorgang sichern. Ein entferntes Konto bleibt
                 # Sonderfall; ein Schreibfehler gilt nicht als «bereit».
                 try:
-                    stored = save_state(self.account_name, state,
-                                        original_state)
+                    stored = save_state(self.account_name, state, original_state)
                 except Exception:
                     stored = False
                 if not stored and account_by_name(self.account_name):

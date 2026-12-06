@@ -23,11 +23,9 @@ class RunContext:
 
     def __post_init__(self):
         object.__setattr__(self, "account_name", str(self.account_name or ""))
-        object.__setattr__(self, "preferred_formats", tuple(
-            self.preferred_formats or DEFAULT_PREFERRED_FORMATS))
+        object.__setattr__(self, 'preferred_formats', tuple(self.preferred_formats or DEFAULT_PREFERRED_FORMATS))
         object.__setattr__(self, "columns", dict(self.columns or {}))
-        object.__setattr__(self, "library_scope",
-                           str(self.library_scope or ""))
+        object.__setattr__(self, 'library_scope', str(self.library_scope or ''))
 
     @classmethod
     def from_values(cls, values, columns=None, library_scope=""):

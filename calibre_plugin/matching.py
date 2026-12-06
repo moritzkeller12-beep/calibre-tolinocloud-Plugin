@@ -4,9 +4,7 @@ import unicodedata
 
 
 def _text_value(value):
-    """Join Calibre's list-like metadata explicitly instead of using str(list)."""
-    if isinstance(value, (list, tuple)):
-        return " ".join(_text_value(item) for item in value)
+    if isinstance(value, (list, tuple)): return " ".join(_text_value(item) for item in value)
     return str(value or "")
 
 
@@ -26,8 +24,7 @@ def normalize_match_text(value):
 def normalize_title(value):
     """Normalize a title, ignoring only a clearly technical file extension."""
     title = unicodedata.normalize("NFKC", _text_value(value)).strip()
-    title = re.sub(r"\.(?:epub|pdf|mobi|azw3|azw|fb2|txt|html?)\s*$",
-                   "", title, flags=re.IGNORECASE)
+    title = re.sub('\\.(?:epub|pdf|mobi|azw3|azw|fb2|txt|html?)\\s*$', '', title, flags=re.IGNORECASE)
     return normalize_match_text(title)
 
 
@@ -56,10 +53,24 @@ def is_valid_isbn(value):
             total += digit * (10 - index)
         return total % 11 == 0
     if len(digits) == 13 and digits.isdigit():
-        total = sum((1 if index % 2 == 0 else 3) * int(character)
-                    for index, character in enumerate(digits))
+        total = sum(((1 if index % 2 == 0 else 3) * int(character) for index, character in enumerate(digits)))
         return total % 10 == 0
     return False
+
+
+def canonical_isbn(value):
+    """Vergleichsform einer ISBN: eine gültige ISBN-10 wird zu ISBN-13.
+
+    Calibre und tolino können dasselbe Buch mit verschiedenen ISBN-Formen
+    führen. Nur die kanonische 13er-Form darf deshalb als Schlüssel dienen;
+    ungültige oder anders lange Werte bleiben unverändert und werden von
+    ``is_valid_isbn`` ohnehin nicht als Treffer zugelassen.
+    """
+    digits = normalize_isbn(value).upper()
+    if len(digits) != 10 or not is_valid_isbn(digits): return digits
+    core = "978" + digits[:9]
+    total = sum((1, 3)[index % 2] * int(character) for index, character in enumerate(core))
+    return core + str((10 - total % 10) % 10)
 
 
 def isbn_from_identifier(value):
@@ -75,10 +86,8 @@ def isbn_from_identifier(value):
     for match in re.finditer(
             r"(?<!\d)[0-9Xx][0-9Xx\s-]{8,20}[0-9Xx](?!\d)", text):
         candidate = normalize_isbn(match.group(0))
-        if len(candidate) == 13 and not candidate.startswith(("978", "979")):
-            continue
-        if is_valid_isbn(candidate):
-            return candidate
+        if len(candidate) == 13 and not candidate.startswith(("978", "979")): continue
+        if is_valid_isbn(candidate): return candidate
     return ""
 
 
@@ -87,7 +96,6 @@ _AUTHOR_FILLER = {"and", "und", "et", "y", "with", "mit"}
 
 
 def _has_umlaut(value):
-    """True, wenn der Text einen echten Umlaut enthält (nicht «ue»)."""
     text = str(value or "").casefold()
     return any(character in text for character in ("ä", "ö", "ü"))
 
@@ -104,28 +112,22 @@ def author_tokens(value, transliterate=True):
                           ("\u00fc", "u"), ("\u0142", "l"), ("\u00f8", "o")):
         text = text.replace(umlaut, plain)
     text = unicodedata.normalize("NFKD", text)
-    text = "".join(character for character in text
-                   if not unicodedata.combining(character))
+    text = ''.join((character for character in text if not unicodedata.combining(character)))
     if transliterate:
         text = text.replace("ae", "a").replace("oe", "o").replace("ue", "u")
     tokens = [token for token in _AUTHOR_SEPARATORS.split(text) if token]
-    return tuple(sorted({token for token in tokens
-                         if token not in _AUTHOR_FILLER}))
+    return tuple(sorted({token for token in tokens if token not in _AUTHOR_FILLER}))
 
 
 def _tokens_match(left_tokens, right_tokens):
-    """Token-Vergleich: Reihenfolge, Initialen und Teilnamen."""
-    if left_tokens == right_tokens:
-        return True
+    if left_tokens == right_tokens: return True
 
     def consistent(extra, other):
         for token in extra:
             if len(token) == 1:
-                if any(item.startswith(token) for item in other):
-                    continue
+                if any(item.startswith(token) for item in other): continue
                 return False
-            if any(len(item) == 1 and token.startswith(item) for item in other):
-                continue
+            if any(len(item) == 1 and token.startswith(item) for item in other): continue
             return False
         return True
 
@@ -143,10 +145,8 @@ def authors_match(left, right):
     """
     left_tokens = author_tokens(left, transliterate=False)
     right_tokens = author_tokens(right, transliterate=False)
-    if not left_tokens or not right_tokens:
-        return False
-    if _tokens_match(left_tokens, right_tokens):
-        return True
+    if not left_tokens or not right_tokens: return False
+    if _tokens_match(left_tokens, right_tokens): return True
     if _has_umlaut(left) or _has_umlaut(right):
         return _tokens_match(author_tokens(left), author_tokens(right))
     return False

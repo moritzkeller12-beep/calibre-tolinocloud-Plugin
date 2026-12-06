@@ -26,12 +26,10 @@ REFRESH_MARGIN_FRACTION = 0.2
 
 
 def _lock_busy(exc):
-    """Der gemeinsame Vault-Lock war belegt -- kein Fehler des Kontos."""
     return isinstance(exc, TolinoAuthError) and exc.code == "S91"
 
 
 def _seconds(value):
-    """Zahl aus dem Einstellungsspeicher (JSON liefert int/float/str) oder 0."""
     try:
         return max(0.0, float(value or 0))
     except (TypeError, ValueError):
@@ -39,9 +37,7 @@ def _seconds(value):
 
 
 def _require_savable_rotation():
-    """Ein Tausch darf nur starten, wenn die Rotation speicherbar ist."""
-    if settings_writable():
-        return
+    if settings_writable(): return
     raise TolinoError(
         "Die Einstellungen sind nicht beschreibbar; der Zugang "
         "wird nicht erneuert.",
@@ -91,9 +87,7 @@ class TokenVault:
             # Nur der tatsaechlich eingeloeste Token darf verschwinden: ein
             # paralleler Refresh (Keep-alive, zweite Instanz) oder ein
             # `relogin()` kann inzwischen einen anderen gespeichert haben.
-            client.token_rejected_callback = (
-                lambda rejected: clear_refresh_token_if_unchanged(
-                    account_name, rejected))
+            client.token_rejected_callback = lambda rejected: clear_refresh_token_if_unchanged(account_name, rejected)
             if not values["hardware_id"] and not save_hardware_id(
                     account_name, client.hardware):
                 # Die erzeugte ID gehoert ins Konto, sonst wechselt sie je Lauf
@@ -113,7 +107,6 @@ class TokenVault:
 
     @contextlib.contextmanager
     def _held_lock(self, timeout):
-        """Vault-Lock (alle Konten teilen ihn) für den Block halten."""
         if not self._lock.acquire(timeout=max(0, timeout)):
             raise TolinoAuthError(BUSY_MESSAGE, code="S91")
         try:
@@ -123,12 +116,9 @@ class TokenVault:
 
     @staticmethod
     def _stored_credentials(account_name):
-        """Token und Geraete-ID des Kontos; leer heisst «nicht angemeldet»."""
         account = account_tokens(account_name) or {}
         refresh = normalize_refresh_token(account.get("refresh_token"))
-        if not refresh:
-            raise TolinoAuthError("Noch nicht angemeldet. " + RELOGIN,
-                                  code="A01")
+        if not refresh: raise TolinoAuthError('Noch nicht angemeldet. ' + RELOGIN, code='A01')
         partner = account.get("partner_id")
         try:
             partner = 1 if partner is None else int(partner)
@@ -177,20 +167,17 @@ class TokenVault:
         gespeicherten Access-Tokens.
         """
         values = account_tokens(account_name)
-        if not normalize_refresh_token(values.get("refresh_token")):
-            return None
+        if not normalize_refresh_token(values.get("refresh_token")): return None
         now, deadlines = time.time(), []
         lifetime = lifetime_seconds(values["refresh_token"])
         rotated = _seconds(values.get("refresh_rotated_at"))
         if lifetime and rotated:
-            margin = max(REFRESH_MARGIN_MIN,
-                         lifetime * REFRESH_MARGIN_FRACTION)
+            margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
             deadlines.append(rotated + lifetime - margin)
         access_expires = _seconds(values.get("access_expires_at"))
         if access_expires:
             deadlines.append(access_expires)
-        if not deadlines:
-            return None
+        if not deadlines: return None
         return max(0.0, min(deadlines) - now)
 
     def next_delay(self, default):
@@ -201,13 +188,11 @@ class TokenVault:
             return default
         delays = []
         for account in accounts:
-            if not normalize_refresh_token(account.get("refresh_token")):
-                continue
+            if not normalize_refresh_token(account.get("refresh_token")): continue
             due = self.due_in(str(account.get("name") or ""))
             if due is not None:
                 delays.append(due)
-        if not delays:
-            return default
+        if not delays: return default
         return max(KEEPALIVE_MIN_DELAY, min(default, min(delays)))
 
     def keepalive_refresh(self, only_due=False):
@@ -224,14 +209,12 @@ class TokenVault:
         if not settings_writable():
             # Ein Token, dessen Rotation nicht gespeichert werden kann, waere
             # verbrannt: lieber gar nicht erst einloesen.
-            log_warning("Tolino-Keep-alive: Einstellungen sind nicht "
-                        "speicherbar; es wird nichts erneuert.")
+            log_warning('Tolino-Keep-alive: Einstellungen sind nicht speicherbar; es wird nichts erneuert.')
             return 0, 1
         try:
             accounts = settings()["accounts"]
         except Exception:
-            log_warning("Tolino-Keep-alive: Einstellungen konnten nicht "
-                        "gelesen werden.")
+            log_warning('Tolino-Keep-alive: Einstellungen konnten nicht gelesen werden.')
             return 0, 1
         rotated = failed = 0
         for account in accounts:
@@ -243,22 +226,17 @@ class TokenVault:
                 continue
             if only_due:
                 due = self.due_in(name)
-                if due is not None and due > 0:
-                    continue
+                if due is not None and due > 0: continue
             try:
                 self.login(name, lock_timeout=0, force=True)
                 rotated += 1
             except Exception as exc:
                 # Ein belegter Lock ist kein Fehler -- nächste Runde.
-                if _lock_busy(exc):
-                    continue
+                if _lock_busy(exc): continue
                 failed += 1
-                log_warning("Tolino-Keep-alive fehlgeschlagen (%s): %s"
-                            % (name, sanitize_error(
-                                exc, account_secrets(name))))
+                log_warning('Tolino-Keep-alive fehlgeschlagen (%s): %s' % (name, sanitize_error(exc, account_secrets(name))))
         if rotated:
-            log_info("Tolino-Keep-alive: %d %s erneuert."
-                     % (rotated, "Konto" if rotated == 1 else "Konten"))
+            log_info('Tolino-Keep-alive: %d %s erneuert.' % (rotated, 'Konto' if rotated == 1 else 'Konten'))
         # Kein Token zurueckgeben: der Wert ist ein Geheimnis und wird nur
         # zum Speichern durch den Client-Callback gebraucht.
         return rotated, failed
@@ -279,8 +257,7 @@ def start_token_keepalive(interval=45 * 60):
     global _KEEPALIVE_THREAD, _KEEPALIVE_STOP
     cap = max(60, interval)
     with _KEEPALIVE_LOCK:
-        if _KEEPALIVE_THREAD is not None and _KEEPALIVE_THREAD.is_alive():
-            return None
+        if _KEEPALIVE_THREAD is not None and _KEEPALIVE_THREAD.is_alive(): return None
         # Jeder Lauf bekommt sein eigenes Stop-Event; ein alter Thread kann
         # einen Neustart damit nicht versehentlich wieder aktivieren.
         stop = threading.Event()
@@ -290,8 +267,7 @@ def start_token_keepalive(interval=45 * 60):
             while not stop.wait(TOKEN_VAULT.next_delay(cap)):
                 TOKEN_VAULT.keepalive_refresh(only_due=True)
 
-        thread = threading.Thread(
-            target=loop, name="tolino-token-keepalive", daemon=True)
+        thread = threading.Thread(target=loop, name='tolino-token-keepalive', daemon=True)
         _KEEPALIVE_THREAD, _KEEPALIVE_STOP = thread, stop
         thread.start()
     log_info("Tolino-Keep-alive gestartet: nächste Runde nach der Laufzeit "
@@ -308,23 +284,26 @@ def stop_token_keepalive(timeout=2):
     global _KEEPALIVE_THREAD, _KEEPALIVE_STOP
     with _KEEPALIVE_LOCK:
         thread, stop = _KEEPALIVE_THREAD, _KEEPALIVE_STOP
-        if thread is None:
-            return True
+        if thread is None: return True
         stop.set()
         if thread.is_alive():
             thread.join(timeout=max(0.1, timeout))
-        if thread.is_alive():
-            return False
+        if thread.is_alive(): return False
         _KEEPALIVE_THREAD = _KEEPALIVE_STOP = None
         return True
 
 
 def check_stored_login(account_name, partner_id=None, lock_timeout=5):
-    """Check one saved account through the shared refresh-token lock."""
+    """Check one saved account through the shared refresh-token lock.
+
+    Nur eine echte Ablehnung des Zugangs ist ``invalid``. Ein Netz-, Server-
+    oder Einstellungsfehler ist ``error``: er darf kein Anmeldefenster öffnen,
+    denn ein neuer Login würde das Problem nicht beheben.
+    """
     try:
         TOKEN_VAULT.login(account_name, partner_id, lock_timeout)
         return "valid", ""
     except Exception as exc:
-        if _lock_busy(exc):
-            return "busy", ""
-        return "invalid", sanitize_error(exc, account_secrets(account_name))
+        if _lock_busy(exc): return "busy", ""
+        status = "invalid" if isinstance(exc, TolinoAuthError) else "error"
+        return status, sanitize_error(exc, account_secrets(account_name))

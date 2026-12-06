@@ -21,8 +21,7 @@ class TolinoSyncAction(InterfaceAction):
             # Keep-alive must never break plugin loading, but a silent failure
             # makes a missing token rotation impossible to diagnose.
             from .tolino import log_warning
-            log_warning("Tolino-Keep-alive konnte nicht gestartet werden: %s"
-                        % exc)
+            log_warning('Tolino-Keep-alive konnte nicht gestartet werden: %s' % exc)
 
     def shutting_down(self):
         """Calibre beendet sich -- der dokumentierte Rückruf der Action.
@@ -36,8 +35,7 @@ class TolinoSyncAction(InterfaceAction):
         except Exception as exc:
             # Der Shutdown darf nie an der Aufräumung scheitern.
             from .tolino import log_warning
-            log_warning("Tolino-Keep-alive konnte nicht beendet werden: %s"
-                        % exc)
+            log_warning('Tolino-Keep-alive konnte nicht beendet werden: %s' % exc)
         super().shutting_down()
 
     def show_dashboard(self):
@@ -50,13 +48,10 @@ class TolinoSyncAction(InterfaceAction):
             dialog.deleteLater()
 
     def _toolbar_icon(self):
-        """Load the plugin icon directly from the installed ZIP archive."""
         from qt.core import QIcon, QPixmap
         resources = self.load_resources(["images/tolino_cloud_sync.png"])
         data = resources.get("images/tolino_cloud_sync.png")
-        if not data:
-            return None
+        if not data: return None
         pixmap = QPixmap()
-        if not pixmap.loadFromData(data):
-            return None
+        if not pixmap.loadFromData(data): return None
         return QIcon(pixmap)

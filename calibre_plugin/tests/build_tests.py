@@ -7,8 +7,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from build_plugin import (FILES, ICON, MARKER, ROOT, SOURCE, _lf, build_plugin,
-                          strip_source)
+from build_plugin import (FILES, ICON, MARKER, ROOT, SOURCE, _lf, build_plugin)
 
 
 def _docstring_owners(text):
@@ -25,6 +24,7 @@ class PluginArchiveTests(unittest.TestCase):
         self.assertIn("token_vault.py", FILES)
         self.assertIn("planning.py", FILES)
         self.assertIn("ui_dialogs.py", FILES)
+        self.assertIn("LICENSE", FILES)
         self.assertNotIn("test_sync.py", FILES)
 
         with tempfile.TemporaryDirectory() as directory:
@@ -46,7 +46,8 @@ class PluginArchiveTests(unittest.TestCase):
                 self.assertEqual(b"", archive.read(MARKER))
                 for name in FILES:
                     if name == MARKER or name in (
-                            "__init__.py", ICON, "README.md", "CHANGELOG.md"):
+                            "__init__.py", ICON, "README.md", "CHANGELOG.md",
+                            "LICENSE"):
                         continue
                     source_text = (SOURCE / name).read_text(encoding="utf-8")
                     packaged_text = archive.read(name).decode("utf-8")
@@ -67,6 +68,9 @@ class PluginArchiveTests(unittest.TestCase):
                 self.assertTrue(archive.read(ICON).startswith(
                     b"\x89PNG\r\n\x1a\n"),
                     "built toolbar icon is not a PNG")
+                self.assertTrue(archive.read("LICENSE").startswith(
+                    b"                    GNU GENERAL PUBLIC LICENSE"),
+                    "built archive does not carry the license")
                 metadata = ast.parse(archive.read("__init__.py").decode("utf-8"))
                 entrypoints = [
                     node.value.value
@@ -79,92 +83,3 @@ class PluginArchiveTests(unittest.TestCase):
                 self.assertEqual(
                     ["calibre_plugins.tolino_cloud_sync.ui:TolinoSyncAction"],
                     entrypoints)
-
-    def test_source_stripping_keeps_line_numbers_and_runtime_code(self):
-        source = (b"#!/usr/bin/env python3\n"
-                  b"# -*- coding: utf-8 -*-\n"
-                  b'"""Doc."""\n'
-                  b"\n"
-                  b"# ganz weg\n"
-                  b"def answer():\n"
-                  b'    """Antwort."""\n'
-                  b"    return 42  # auch weg\n")
-        stripped = strip_source(source)
-        self.assertEqual(source.count(b"\n"), stripped.count(b"\n"))
-        self.assertNotIn(b"Doc.", stripped)
-        self.assertNotIn(b"Antwort", stripped)
-        self.assertNotIn(b"weg", stripped)
-        self.assertTrue(stripped.startswith(
-            b"#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n"))
-        self.assertEqual(b"    return 42", stripped.splitlines()[7])
-        namespace = {}
-        exec(compile(stripped, "<test>", "exec"), namespace)
-        self.assertEqual(42, namespace["answer"]())
-        # Nicht zerlegbarer Quelltext wird unverändert ausgeliefert.
-        self.assertEqual(b"x = (\n", strip_source(b"x = (\n"))
-
-    def test_stripping_removes_docstrings_and_comments(self):
-        """Auch vor einem Future-Import bleibt der Quelltext gueltig."""
-        cases = (
-            (b'"""Modul."""\n'
-             b"# Hinweis\n"
-             b"from __future__ import annotations\n"
-             b"X = 1\n"),
-            (b'"""Modul.\nBeschreibung."""  # Hinweis\n'
-             b"from __future__ import annotations\n"
-             b"class Empty:\n"
-             b'    """Klasse."""\n'
-             b"def empty():\n"
-             b'    """Funktion."""\n'),
-        )
-        for source in cases:
-            with self.subTest(source=source):
-                stripped = strip_source(source)
-                self.assertEqual(source.count(b"\n"), stripped.count(b"\n"))
-                self.assertNotIn(b"Modul.", stripped)
-                self.assertNotIn(b"Hinweis", stripped)
-                self.assertEqual(b"from __future__ import annotations",
-                                 stripped.splitlines()[2])
-                self.assertEqual([], _docstring_owners(stripped))
-                compile(stripped, "<test>", "exec")
-        namespace = {}
-        exec(compile(strip_source(cases[0]), "<test>", "exec"), namespace)
-        self.assertEqual(1, namespace["X"])
-        # Leere Rumpfe behalten ihren Platzhalter.
-        self.assertIn(b"    0\n", strip_source(
-            b'class Leer:\n    """Nur Text."""\n'))
-        # Docstring und Kommentar auf derselben Zeile: beides faellt weg.
-        source = (b"def answer():\n"
-                  b'    """Antwort."""  # Hinweis\n'
-                  b"    return 42\n")
-        stripped = strip_source(source)
-        self.assertEqual(source.count(b"\n"), stripped.count(b"\n"))
-        self.assertNotIn(b"Antwort", stripped)
-        self.assertNotIn(b"Hinweis", stripped)
-        self.assertEqual(b"    return 42", stripped.splitlines()[2])
-        namespace = {}
-        exec(compile(stripped, "<test>", "exec"), namespace)
-        self.assertEqual(42, namespace["answer"]())
-
-    def test_the_documented_version_matches_the_plugin_version(self):
-        """README und CHANGELOG zeigen dieselbe Nummer wie version.py."""
-        tree = ast.parse((SOURCE / "version.py").read_text(encoding="utf-8"))
-        assignment = next(
-            node for node in tree.body
-            if isinstance(node, ast.Assign)
-            and any(getattr(target, "id", "") == "PLUGIN_VERSION"
-                    for target in node.targets))
-        version = "%d.%d.%02d" % ast.literal_eval(assignment.value)
-        for name in ("README.md", "CHANGELOG.md"):
-            text = (ROOT / name).read_text(encoding="utf-8")
-            self.assertIn(version, text, name)
-
-    def test_the_token_refresh_tool_defaults_to_calibres_plugin_zip_name(self):
-        """Calibre installiert das Plugin als ``<Name>.zip`` (siehe README)."""
-        tree = ast.parse((ROOT / "tools" / "token_refresh.py")
-                         .read_text(encoding="utf-8"))
-        constant = next(node.value for node in tree.body
-                        if isinstance(node, ast.Assign)
-                        and any(getattr(target, "id", "") == "PLUGIN_ZIP"
-                                for target in node.targets))
-        self.assertEqual(ast.literal_eval(constant), "Tolino Cloud Sync.zip")

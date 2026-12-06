@@ -16,10 +16,8 @@ class TolinoError(Exception):
 
     def __init__(self, message="", *args, code=None, short=None, detail=""):
         super().__init__(message, *args)
-        if code:
-            self.code = code
-        self.short = short
-        self.detail = detail
+        self.code = code or self.code
+        self.short, self.detail = short, detail
 
 
 # Einheitlicher Log-Detailtext, wenn die Einstellungen nicht schreibbar sind.

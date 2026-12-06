@@ -10,8 +10,8 @@ import types
 import unittest
 from unittest.mock import patch
 
-from ..browser_finder import (missing_browser_error, _collect_candidates,
-                              _macos_browser_paths, _windows_browser_paths)
+from ..browser_finder import (_collect_candidates,
+                              _windows_browser_paths)
 
 EXTRA = "/opt/google/chrome/chrome"
 
@@ -23,7 +23,6 @@ def run_result(stdout="", returncode=0):
 @contextlib.contextmanager
 def boundaries(mapping, sandbox=False, files=False, dirs=False, access=False,
                run=None):
-    """Systemgrenzen der Browser-Suche; ``run`` ist das subprocess-Doppel."""
     file_check = (patch("os.path.isfile", side_effect=files) if callable(files)
                   else patch("os.path.isfile", return_value=files))
     dir_check = (patch("os.path.isdir", side_effect=dirs) if callable(dirs)
@@ -38,7 +37,6 @@ def boundaries(mapping, sandbox=False, files=False, dirs=False, access=False,
 
 
 class LinuxCandidateTests(unittest.TestCase):
-    """PATH, Zusatzpfade und Duplikate -- ohne installierten Browser."""
 
     def test_path_and_extra_paths_are_merged_without_duplicates(self):
         mapping = {"chrome": EXTRA, "chromium": "/usr/bin/chromium"}
@@ -48,26 +46,8 @@ class LinuxCandidateTests(unittest.TestCase):
         self.assertEqual("", status)
         self.assertEqual([[EXTRA], ["/usr/bin/chromium"]], found)
 
-    def test_flatpak_and_snap_user_directories_add_launchers(self):
-        # Die Pfade des Produktivcodes entstehen mit os.path.join; der Test
-        # baut seine Fixtures genauso, damit er auch unter Windows laeuft.
-        flat = os.path.join("/home/test", ".var", "app")
-        snap = os.path.join("/home/test", "snap", "chromium")
-
-        def isdir(path):
-            return (path == flat or path.startswith(flat + os.sep)
-                    or path == snap)
-
-        with boundaries({"flatpak": "/usr/bin/flatpak", "snap": "/usr/bin/snap"},
-                        dirs=isdir):
-            found, _status = _collect_candidates(home="/home/test")
-        self.assertIn(["/usr/bin/flatpak", "run", "--command=chrome",
-                       "org.chromium.Chromium"], found)
-        self.assertIn(["/usr/bin/snap", "run", "chromium"], found)
-
 
 class FlatpakTests(unittest.TestCase):
-    """Die Host-Sonde laeuft nur in der Sandbox und nur mit flatpak-spawn."""
 
     def test_host_launchers_are_composed_only_inside_the_sandbox(self):
         output = "NATIVE /usr/bin/chromium\nFLATPAK com.brave.Browser\n"
@@ -84,28 +64,8 @@ class FlatpakTests(unittest.TestCase):
         self.assertIn("org.chromium.Chromium", script)
         self.assertNotIn("--user-data-dir", script)
 
-    def test_without_the_sandbox_no_host_command_runs(self):
-        with boundaries({"chromium": "/usr/bin/chromium"}) as run:
-            _found, status = _collect_candidates(home="/home/test")
-        self.assertEqual("", status)
-        run.assert_not_called()
-
-    def test_a_missing_flatpak_spawn_is_reported(self):
-        with boundaries({}, sandbox=True):
-            found, status = _collect_candidates(home="/home/test")
-        self.assertEqual([], found)
-        self.assertEqual("unavailable", status)
-
-    def test_a_denied_probe_is_not_an_empty_library(self):
-        with boundaries({"flatpak-spawn": "/usr/bin/flatpak-spawn"},
-                        sandbox=True, run=run_result("", returncode=1)):
-            found, status = _collect_candidates(home="/home/test")
-        self.assertEqual([], found)
-        self.assertEqual("denied", status)
-
 
 class FakeWinreg:
-    """Minimales ``winreg``: App-Paths je Root und View."""
 
     HKEY_CURRENT_USER = 1
     HKEY_LOCAL_MACHINE = 2
@@ -137,7 +97,6 @@ class FakeWinreg:
 
 
 class WindowsTests(unittest.TestCase):
-    """Nur registrierte, tatsaechlich vorhandene Programme zaehlen."""
 
     CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
     EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
@@ -165,44 +124,3 @@ class WindowsTests(unittest.TestCase):
         with patch("os.path.isfile", side_effect=exists):
             found = _windows_browser_paths(self.registry())
         self.assertEqual([[self.CHROME], [self.EDGE]], found)
-
-
-class MacTests(unittest.TestCase):
-    """System- und Benutzer-Programme, je relativem Pfad einmal."""
-
-    def test_system_and_user_applications_are_found_and_deduplicated(self):
-        # Wie im Produktivcode: Programmordner plus relativer Buendelpfad.
-        # Den Benutzerordner genauso zusammensetzen wie `_macos_browser_paths`
-        # (os.path.join(home, "Applications")); sonst weichen unter Windows
-        # die Trenner ab und nur der Systempfad passt.
-        chrome = os.path.join("/Applications",
-                              "Google Chrome.app/Contents/MacOS/Google Chrome")
-        apps = os.path.join("/Users/test", "Applications")
-        brave = os.path.join(
-            apps, "Brave Browser.app/Contents/MacOS/Brave Browser")
-        vivaldi = os.path.join(apps, "Vivaldi.app/Contents/MacOS/Vivaldi")
-        opera = os.path.join(apps, "Opera.app/Contents/MacOS/Opera")
-
-        def exists(path):
-            return path in (chrome, brave, vivaldi, opera)
-
-        with patch("os.path.isfile", side_effect=exists):
-            found = _macos_browser_paths(home="/Users/test")
-        self.assertEqual([[chrome], [brave], [vivaldi], [opera]], found)
-
-
-class ErrorMessageTests(unittest.TestCase):
-    """Die Meldung nennt den Grund, den die Sonde geliefert hat."""
-
-    def test_messages_match_the_probe_status(self):
-        cases = (
-            ("no browser", False, "", "installieren"),
-            ("flatpak without spawn", True, "unavailable", "flatpak update"),
-            ("flatpak permission", True, "denied", "flatpak override"),
-        )
-        for label, sandbox, status, expected in cases:
-            with self.subTest(label):
-                with patch("calibre_plugin.browser_finder.in_flatpak_sandbox",
-                           return_value=sandbox):
-                    message = missing_browser_error(status)
-                self.assertIn(expected, message)

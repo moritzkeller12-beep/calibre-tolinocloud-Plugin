@@ -11,7 +11,6 @@ from .errors import TolinoAuthError
 
 
 def _evp_bytes_to_key(password, salt):
-    """OpenSSL EVP_BytesToKey (MD5) as used by CryptoJS."""
     derived = b""
     previous = b""
     while len(derived) < 48:
@@ -21,13 +20,6 @@ def _evp_bytes_to_key(password, salt):
 
 
 def _aes():
-    """Load AES lazily; a missing optional dependency is a user-facing error.
-
-    PyCryptodome ist nicht in jeder Calibre-Installation vorhanden. Der
-    Import darf das Plugin nicht blockieren, aber ein verschlüsselter
-    Web-Reader-Token ohne Decoder ist kein «ungültiger Token»: der Nutzer
-    braucht einen klaren Hinweis statt eines stillen Login-Fehlschlags.
-    """
     try:
         from Crypto.Cipher import AES
     except ImportError:
@@ -50,23 +42,19 @@ def cryptojs_decrypt(b64_text):
         raw = base64.b64decode("".join(str(b64_text or "").split()), validate=False)
     except ValueError:
         return ""
-    if len(raw) < 32 or raw[:8] != b"Salted__":
-        return ""
+    if len(raw) < 32 or raw[:8] != b"Salted__": return ""
     salt = raw[8:16]
     ciphertext = raw[16:]
-    if not ciphertext or len(ciphertext) % 16:
-        return ""
+    if not ciphertext or len(ciphertext) % 16: return ""
     AES = _aes()
     key, iv = _evp_bytes_to_key(b"", salt)
     try:
         plain = AES.new(key, AES.MODE_CBC, iv).decrypt(ciphertext)
     except ValueError:
         return ""
-    if not plain or len(plain) % 16:
-        return ""
+    if not plain or len(plain) % 16: return ""
     pad = plain[-1]
-    if not 1 <= pad <= 16 or plain[-pad:] != bytes([pad]) * pad:
-        return ""
+    if not 1 <= pad <= 16 or plain[-pad:] != bytes([pad]) * pad: return ""
     plain = plain[:-pad]
     try:
         return plain.decode("utf-8")

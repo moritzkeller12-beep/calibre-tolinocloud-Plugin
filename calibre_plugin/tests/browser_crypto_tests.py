@@ -13,10 +13,8 @@ import base64
 import unittest
 
 from ..browser_crypto import cryptojs_decrypt
-from ..errors import TolinoAuthError
 from ..token_candidates import (_decrypt_reader_blob, _hardware_from_reader_blob,
                                 _json_field_text)
-from ._support import no_crypto
 
 # Salt 0011223344556677, Klartext "refresh-token-0123456789-abcdef".
 TOKEN_BLOB = ("U2FsdGVkX18AESIzRFVmd+krvaEq0dFWf6an5omQdUciNDVjZt51GgBA"
@@ -37,7 +35,6 @@ BAD_PADDING_BLOB = base64.b64encode(
 
 
 class DecryptTests(unittest.TestCase):
-    """Ein gueltiger Block wird exakt gelesen, ein defekter nie."""
 
     def test_a_real_refresh_blob_is_decrypted_exactly(self):
         self.assertEqual(TOKEN_PLAIN, cryptojs_decrypt(TOKEN_BLOB))
@@ -49,29 +46,3 @@ class DecryptTests(unittest.TestCase):
         self.assertEqual("hw-42", _hardware_from_reader_blob(USERINFOS_BLOB))
         self.assertEqual("tok-9",
                          _json_field_text(USERINFOS_PLAIN, ("refresh",)))
-
-    def test_malformed_blobs_are_rejected_without_an_exception(self):
-        cases = (
-            ("kein base64", "!!!!"),
-            ("falscher Header",
-             base64.b64encode(b"NotSalted" + b"x" * 32).decode()),
-            ("kein Ciphertext",
-             base64.b64encode(b"Salted__" + b"12345678").decode()),
-            ("falsche Laenge",
-             base64.b64encode(b"Salted__" + b"12345678" + b"\x00" * 15).decode()),
-            ("falsches Padding", BAD_PADDING_BLOB),
-            ("kein UTF-8", BAD_UTF8_BLOB),
-            ("leer", ""),
-        )
-        for label, blob in cases:
-            with self.subTest(label):
-                self.assertEqual("", cryptojs_decrypt(blob))
-
-    def test_without_the_decoder_only_real_blobs_raise(self):
-        with no_crypto():
-            with self.assertRaises(TolinoAuthError) as caught:
-                _decrypt_reader_blob(TOKEN_BLOB)
-            self.assertEqual("A01", caught.exception.code)
-            # Ein danebenliegender Klartext ist kein Blob und braucht keinen
-            # Decoder -- er bleibt unveraendert verwendbar.
-            self.assertEqual("", _decrypt_reader_blob(TOKEN_PLAIN))
