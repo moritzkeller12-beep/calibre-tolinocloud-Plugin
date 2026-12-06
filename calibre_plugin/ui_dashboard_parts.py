@@ -132,6 +132,10 @@ class DashboardParts:
         root.addWidget(_button("Schliessen", slot=self.close))
         self.version_label = QLabel()
         self.version_label.setToolTip('Vergleicht die installierte Plugin-Version mit dem Stand auf GitHub (main).')
+        font = self.version_label.font()
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * 0.8)
+            self.version_label.setFont(font)
         root.addWidget(self.version_label)
 
     def _build_main_actions(self, root):
