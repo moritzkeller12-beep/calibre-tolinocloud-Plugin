@@ -21,34 +21,6 @@ def comparison_rows(**kwargs):
                              [cloud], ["EPUB"], **kwargs)
 
 
-def bare_dashboard(ui):
-    from PyQt6.QtWidgets import QLineEdit
-
-    class Dashboard(ui.dashboard.SyncDashboard):
-        def _build_ui(self):
-            self.hardware = QLineEdit()
-
-        def load_values(self):
-            pass
-
-    return Dashboard
-
-
-def version_label():
-    label = types.SimpleNamespace(text="")
-    label.setText = lambda text: setattr(label, "text", text)
-    return label
-
-
-def labeled_dashboard(ui):
-    class Dashboard(bare_dashboard(ui)):
-        def _build_ui(self):
-            super()._build_ui()
-            self.version_label = version_label()
-
-    return Dashboard
-
-
 def click_cell(table, row, column):
     from PyQt6.QtCore import QEvent, QPointF, Qt
     from PyQt6.QtWidgets import QApplication
@@ -95,7 +67,16 @@ def mark_unread(dialog):
 class UpdateCheckTests(UiCase):
 
     def test_closing_the_dashboard_stops_the_version_check(self):
-        class Dashboard(labeled_dashboard(self.ui)):
+        from PyQt6.QtWidgets import QLineEdit
+
+        class Dashboard(self.ui.dashboard.SyncDashboard):
+            def _build_ui(self):
+                self.hardware = QLineEdit()
+                self.version_label = types.SimpleNamespace(setText=lambda _text: None)
+
+            def load_values(self):
+                pass
+
             def _save_visible_account(self, values=None):
                 return True
 
@@ -149,7 +130,7 @@ class InventoryDialogTests(UiCase):
 
 class CloudDeleteTests(UiCase):
 
-    def test_mark_clear_hidden_outside_and_empty_paths(self):
+    def test_mark_clear_hidden_outside_empty_paths_and_download(self):
         def book(uuid, title):
             return {"uuid": uuid, "title": title, "authors": "A",
                     "isbn": "", "formats": ["EPUB"]}
@@ -204,3 +185,12 @@ class CloudDeleteTests(UiCase):
         self.assertEqual([], rebuilt)
         self.assertEqual("Aktionen für markierte Bücher",
                          self.ui.dialogs.QMessageBox.calls[-1][2])
+
+        dialog.table.selectRow(index["d1"])
+        with patch.multiple(
+                self.ui.dialogs,
+                QFileDialog=types.SimpleNamespace(getSaveFileName=lambda *_args: ("/tmp/book.epub", "")),
+                start_call=lambda _dialog, call, _done, _failed: self.assertEqual(b"PK", call())):
+            dialog._cached_client = types.SimpleNamespace(download=lambda _id: b"PK")
+            dialog.download_selected()
+        self.assertEqual("/tmp/book.epub", dialog._download_path)
