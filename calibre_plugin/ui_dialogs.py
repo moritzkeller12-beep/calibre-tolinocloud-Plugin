@@ -854,9 +854,21 @@ class InventoryDialog(QDialog):
             target = target[:-5] + ".pdf"
         if target.casefold().endswith(".pdf") and data[:4] == b"PK\x03\x04":
             target = target[:-4] + ".epub"
-        if target != path and os.path.exists(target):
-            # Die nachtraeglich angepasste Endung darf keine vorhandene
-            # Datei ohne Rueckfrage ueberschreiben.
+        if target != path:
+            # Im Sandbox-Portal ist nur der im Dateidialog freigegebene Pfad
+            # schreibbar. Ein nachtraegliches Umbenennen schriebe daneben und
+            # meldete trotzdem Erfolg: hier den richtigen Namen bestaetigen
+            # lassen, damit die Datei wirklich dort landet.
+            target, _ = QFileDialog.getSaveFileName(
+                self, 'Buch speichern', target,
+                'EPUB (*.epub);;PDF (*.pdf)')
+            if not target:
+                info_dialog(self, 'Nicht gespeichert',
+                            'Es wurde nichts gespeichert.',
+                            show=True, show_copy_button=False)
+                return
+        if os.path.exists(target):
+            # Eine vorhandene Datei darf nicht ohne Rueckfrage ersetzt werden.
             buttons = QMessageBox.StandardButton
             answer = QMessageBox.question(
                 self, "Datei überschreiben",
