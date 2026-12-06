@@ -26,6 +26,7 @@ class PluginArchiveTests(unittest.TestCase):
         self.assertIn("ui_dialogs.py", FILES)
         self.assertIn("LICENSE", FILES)
         self.assertNotIn("test_sync.py", FILES)
+        self.assertFalse({"README.md", "CHANGELOG.md"} & set(FILES))
 
         with tempfile.TemporaryDirectory() as directory:
             archive_path = Path(directory) / "plugin.zip"
@@ -45,9 +46,7 @@ class PluginArchiveTests(unittest.TestCase):
                 self.assertEqual(set(FILES), set(archive.namelist()))
                 self.assertEqual(b"", archive.read(MARKER))
                 for name in FILES:
-                    if name == MARKER or name in (
-                            "__init__.py", ICON, "README.md", "CHANGELOG.md",
-                            "LICENSE"):
+                    if name == MARKER or name in ("__init__.py", ICON, "LICENSE"):
                         continue
                     source_text = (SOURCE / name).read_text(encoding="utf-8")
                     packaged_text = archive.read(name).decode("utf-8")
