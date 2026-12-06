@@ -4,7 +4,7 @@ Alle Tests laufen mit echtem PyQt6 (offscreen); Doppel gibt es nur fuer
 modale Dialoge und die Calibre-Datenbankgrenze.
 """
 import types
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 from ..comparison import compare_inventory
 from ._support import OTHER, RecordingMenu, UUID, SyncThread, UiCase
@@ -187,10 +187,14 @@ class CloudDeleteTests(UiCase):
                          self.ui.dialogs.QMessageBox.calls[-1][2])
 
         dialog.table.selectRow(index["d1"])
-        with patch.multiple(
-                self.ui.dialogs,
+        started = []
+        with patch.multiple(self.ui.dialogs,
                 QFileDialog=types.SimpleNamespace(getSaveFileName=lambda *_args: ("/tmp/book.epub", "")),
-                start_call=lambda _dialog, call, _done, _failed: self.assertEqual(b"PK", call())):
-            dialog._cached_client = types.SimpleNamespace(download=lambda _id: b"PK")
+                start_call=lambda _dialog, call, done, _failed: started.append((call(), done)),
+                info_dialog=lambda *_args, **_kwargs: None), \
+             patch("builtins.open", mock_open()) as opened:
+            dialog._cached_client = types.SimpleNamespace(download=lambda book_id: b"PK" if book_id == "d1" else b"wrong")
             dialog.download_selected()
-        self.assertEqual("/tmp/book.epub", dialog._download_path)
+            started[0][1](b"PK")
+        self.assertEqual(("/tmp/book.epub", b"PK"), (dialog._download_path, started[0][0]))
+        opened().write.assert_called_once_with(b"PK")
