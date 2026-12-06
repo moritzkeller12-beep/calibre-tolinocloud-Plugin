@@ -142,6 +142,10 @@ class SyncDashboard(DashboardParts, QDialog):
     def new_account(self):
         if not self._save_settings():
             return
+        # Das bisherige Konto bleibt der Rückfall, falls das neue gleich
+        # wieder entfernt wird: sonst landete man in einem fremden Konto
+        # und wäre ohne eigenes Zutun abgemeldet.
+        self._account_before_new = self.account_name
         base, accepted = QInputDialog.getText(self, "Neues Konto", "Name:")
         base = str(base).strip()
         if not accepted or not base:
@@ -165,9 +169,17 @@ class SyncDashboard(DashboardParts, QDialog):
                 "werden gelöscht. Bücher in tolino und Calibre bleiben.")
         if not _ask(self, "Konto entfernen", text % name):
             return
+        previous = str(getattr(self, "_account_before_new", "") or "")
         if not remove_saved_account(name):
             self._save_failed("Konto nicht entfernt")
             return
+        # `remove_account` wählt das erste verbliebene Konto. Wer nur ein
+        # gerade angelegtes Konto verwirft, will aber in seinem bisherigen
+        # Konto bleiben -- nicht in einem fremden, abgemeldeten.
+        remaining = [item["name"] for item in settings()["accounts"]]
+        if previous and previous != name and previous in remaining:
+            set_active_account(previous)
+        self._account_before_new = ""
         self.load_values()
 
     def load_values(self):

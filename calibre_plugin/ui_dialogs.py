@@ -5,9 +5,9 @@ from collections import namedtuple
 from typing import NamedTuple
 
 from qt.core import (QCheckBox, QComboBox, QDialog, QEvent, QFileDialog,
-                     QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox,
-                     QPushButton, QStyledItemDelegate, QTableWidget,
-                     QTableWidgetItem, QVBoxLayout, Qt)
+                     QHBoxLayout, QHeaderView, QItemSelectionModel, QLabel,
+                     QMenu, QMessageBox, QPushButton, QStyledItemDelegate,
+                     QTableWidget, QTableWidgetItem, QVBoxLayout, Qt)
 from .ui_common import _set_enabled, gui_guard, start_call
 from .planning import plural
 from calibre.gui2 import error_dialog, info_dialog
@@ -902,6 +902,25 @@ class InventoryDialog(QDialog):
         spec = _CLOUD_DELETE_SPECS[method]
         rows = self._marked_rows(spec.title, spec.message, spec.predicate)
         if rows:
+            marked = {id(row) for _index, row in rows}
             for _index, row in rows:
                 spec.action(row)
             self._rebuild_table(self.rows)
+            self._reselect(marked)
+
+    def _reselect(self, marked):
+        """Auswahl nach dem Neuaufbau erhalten.
+
+        Der Neuaufbau ersetzt alle Zellen; ohne diese Wiederherstellung
+        verliert der Nutzer nach jedem Markieren die Auswahl und muss die
+        Zeilen für ein Aufheben erneut suchen.
+        """
+        model = self.table.selectionModel()
+        if model is None: return
+        flags = (QItemSelectionModel.SelectionFlag.Select
+                 | QItemSelectionModel.SelectionFlag.Rows)
+        model.clearSelection()
+        for index, row in enumerate(self.rows):
+            if id(row) in marked:
+                model.select(
+                    self.table.model().index(index, self.TITLE_COLUMN), flags)
