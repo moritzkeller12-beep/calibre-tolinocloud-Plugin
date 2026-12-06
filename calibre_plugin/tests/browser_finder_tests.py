@@ -38,7 +38,7 @@ def boundaries(mapping, sandbox=False, files=False, dirs=False, access=False,
 
 class LinuxCandidateTests(unittest.TestCase):
 
-    def test_path_and_extra_paths_are_merged_without_duplicates(self):
+    def test_paths_and_flatpak_host_launchers_are_merged(self):
         mapping = {"chrome": EXTRA, "chromium": "/usr/bin/chromium"}
         with boundaries(mapping, files=lambda path: path == EXTRA,
                         access=True):
@@ -46,10 +46,6 @@ class LinuxCandidateTests(unittest.TestCase):
         self.assertEqual("", status)
         self.assertEqual([[EXTRA], ["/usr/bin/chromium"]], found)
 
-
-class FlatpakTests(unittest.TestCase):
-
-    def test_host_launchers_are_composed_only_inside_the_sandbox(self):
         output = "NATIVE /usr/bin/chromium\nFLATPAK com.brave.Browser\n"
         with boundaries({"flatpak-spawn": "/usr/bin/flatpak-spawn"},
                         sandbox=True, run=run_result(output)) as run:

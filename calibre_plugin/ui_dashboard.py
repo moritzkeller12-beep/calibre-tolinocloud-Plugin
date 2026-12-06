@@ -3,8 +3,7 @@ from qt.core import QDialog, QInputDialog, QThread, Qt
 from .ui_common import (CANCEL_MESSAGE, COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP,
                         LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP,
                         LOGIN_NEXT_STEP, _active_work_thread, _apply_busy,
-                        _dialog_busy, _login_failure_guidance, _stop_thread,
-                        gui_guard, start_call, start_worker)
+                        _stop_thread, gui_guard, start_call, start_worker)
 from calibre.gui2 import error_dialog, info_dialog
 from .token_vault import TOKEN_VAULT
 from .config import (PREFERRED_FORMATS, account_by_name, account_summary,
@@ -24,8 +23,7 @@ from .tolino import (BUSY_MESSAGE, RELOGIN, TolinoError, hardware_id, log_info,
                      normalize_refresh_token, report_error, sanitize_error)
 from .ui_auth_workers import BrowserLoginWorker, SessionCheckWorker
 from .ui_dashboard_parts import (DashboardParts, _ask, confirm_deletions,
-                                 confirm_replacements, offer_next_step,
-                                 report_skipped_uploads)
+                                 confirm_replacements, report_skipped_uploads)
 from .ui_dialogs import InventoryDialog
 from .ui_workers import LocalMetadataWorker, PrepareWorker, SyncWorker
 
@@ -265,7 +263,8 @@ class SyncDashboard(DashboardParts, QDialog):
 
     def update_status(self):
         logged_in = bool(self._effective_refresh())
-        running = _dialog_busy(self)
+        login = self.login_thread
+        running = _active_work_thread(self) or (login is not None and login.isRunning())
         if running:
             _apply_busy(self, True)
             self.status.setText(next((text for attr, text in (
@@ -437,7 +436,8 @@ class SyncDashboard(DashboardParts, QDialog):
         """Prüfung bestanden: Anmeldung bleibt gültig."""
         self._login_cleanup()
         self.status.setText("Angemeldet.")
-        offer_next_step(self)
+        self.primary.setDefault(True)
+        self.primary.setFocus()
 
     @gui_guard
     def login_rejected(self, message=""):
@@ -493,7 +493,8 @@ class SyncDashboard(DashboardParts, QDialog):
         detail = report_error(error, "Anmeldefenster", secrets)
         log_warning("Anmeldung nicht abgeschlossen: " + detail)
         code = error.code if isinstance(error, TolinoError) else "E99"
-        title = "%s (Code %s)" % (_login_failure_guidance(error), code)
+        guidance = str((error.short if isinstance(error, TolinoError) else "") or "").strip() or "Anmeldung nicht abgeschlossen"
+        title = "%s (Code %s)" % (guidance, code)
         self.status.setText("Anmeldung fehlgeschlagen.")
         report(self, "warnung", title, LOGIN_NEXT_STEP, "Anmeldefenster")
 

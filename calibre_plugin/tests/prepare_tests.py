@@ -66,7 +66,7 @@ class PrepareCase(PreferencesCase):
 
 class ComparisonTests(PrepareCase):
 
-    def test_the_inventory_is_compared_and_stored_in_the_account(self):
+    def test_the_inventory_is_stored_and_a_failed_save_is_not_ready(self):
         config.save_account("A", {"refresh_token": "tok-A"})
         state = {}
         _worker, emitted = self.prepare(FakeClient([CLOUD]), state=state)
@@ -79,9 +79,6 @@ class ComparisonTests(PrepareCase):
         self.assertEqual("d1", stored[UUID]["tolino_id"])
         self.assertEqual(1, stored[UUID]["calibre_id"])
 
-
-    def test_a_failed_comparison_save_is_not_reported_as_ready(self):
-        config.save_account("A", {"refresh_token": "tok-A"})
         break_settings(self)
         _worker, emitted = self.prepare(FakeClient([CLOUD]))
         self.assertNotIn("ready", emitted)

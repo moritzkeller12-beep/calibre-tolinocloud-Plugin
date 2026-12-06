@@ -14,11 +14,6 @@ from ..browser_login import (_exchange_grabbed_token, _exchange_live_grab,
                              grab_live_refresh)
 from ..errors import TolinoAuthError, TolinoError
 
-# Ein formal gueltiger CryptoJS-Blob ("Salted__" + Salt + ein Block),
-# damit der Decoder wirklich nach PyCryptodome fragt.
-BLOB = base64.b64encode(b"Salted__" + b"12345678" + b"\x00" * 16).decode()
-
-
 THALIA = "https://www.thalia.de"
 
 

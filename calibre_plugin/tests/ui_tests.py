@@ -94,16 +94,6 @@ def mark_unread(dialog):
 
 class UpdateCheckTests(UiCase):
 
-    def _dashboard(self):
-        dashboard = types.SimpleNamespace(
-            _call_thread=None, version_label=version_label())
-        for name in ("_show_version_result", "_update_checked", "_update_failed"):
-            setattr(dashboard, name,
-                    self.ui.dashboard.SyncDashboard.__dict__[name].__get__(
-                        dashboard))
-        return dashboard
-
-
     def test_closing_the_dashboard_stops_the_version_check(self):
         class Dashboard(labeled_dashboard(self.ui)):
             def _save_visible_account(self, values=None):
@@ -129,7 +119,7 @@ class InventoryDialogTests(UiCase):
             comparison_rows() if rows is None else rows)
 
 
-    def test_a_choice_cell_matches_the_menu_action_and_toggles_back(self):
+    def test_choice_cells_and_recommendations_select_exactly(self):
         clicked = self._dialog()
         clicked.show()
         column = clicked.ACTION_KEYS.index("read")
@@ -147,8 +137,6 @@ class InventoryDialogTests(UiCase):
         self.assertEqual([], clicked.selected_read_changes())
         self.assertEqual(0, clicked._selection_counts()["work"])
 
-
-    def test_the_recommended_actions_select_exactly_the_suggested_rows(self):
         book = {"uuid": UUID, "title": "Nur lokal", "authors": "A",
                 "isbn": "", "formats": ["EPUB"]}
         dialog = self._dialog(compare_inventory({1: book}, {}, [], ["EPUB"]))

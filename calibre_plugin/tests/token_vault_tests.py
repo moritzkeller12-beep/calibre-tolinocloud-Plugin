@@ -6,7 +6,6 @@ Tausch im Konto steht und was bei Ablehnung oder belegtem Lock passiert.
 """
 import contextlib
 import json
-import threading
 import time
 from urllib.parse import parse_qs
 
@@ -101,32 +100,9 @@ class LoginTests(VaultCase):
         self.assertEqual([], server.server.requests)
 
 
-    def start_blocking_exchange(self):
-        inside, release = threading.Event(), threading.Event()
-        results = {}
-
-        class BlockingServer(TokenServer):
-            def respond(inner, method, path, headers, payload):
-                inside.set()
-                release.wait(5)
-                return super().respond(method, path, headers, payload)
-
-        def login():
-            try:
-                results["client"] = TOKEN_VAULT.login("A")
-                results["login"] = results["client"].refresh
-            except Exception as exc:
-                results["error"] = exc
-
-        config.save_account("A", {"refresh_token": "start",
-                                  "hardware_id": "hw"})
-        thread = threading.Thread(target=login, daemon=True)
-        return BlockingServer(), thread, inside, release, results
-
-
 class LockTests(VaultCase):
 
-    def test_a_malformed_token_response_is_error_not_rejected(self):
+    def test_malformed_and_concurrent_rotations_are_errors_not_rejections(self):
         server = TokenServer(broken=True)
         config.save_account("A", {"refresh_token": "start",
                                   "hardware_id": "hw"})
@@ -137,13 +113,10 @@ class LockTests(VaultCase):
         self.assertEqual("start",
                          config.account_summary("A")["refresh_token"])
 
-    def test_a_concurrent_rotation_is_error_not_rejected(self):
         def rotate_during_exchange():
             config.save_refresh_token("A", "concurrent", "start")
 
         server = TokenServer(during=rotate_during_exchange)
-        config.save_account("A", {"refresh_token": "start",
-                                  "hardware_id": "hw"})
         with self.vault(server):
             status, message = check_stored_login("A")
         self.assertEqual("error", status)

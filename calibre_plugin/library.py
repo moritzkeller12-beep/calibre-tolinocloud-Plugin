@@ -111,11 +111,6 @@ def _library_key(database):
     return id(database)
 
 
-def _column_present(database, label):
-    if label in CREATED_COLUMNS.get(_library_key(database), ()): return True
-    return ("#" + label) in database.field_metadata
-
-
 def create_custom_columns(database, labels=None):
     """Fehlende Plugin-Spalten anlegen; gibt die angelegten Labels zurueck.
 
@@ -133,7 +128,10 @@ def create_custom_columns(database, labels=None):
     """
     wanted = None if labels is None else set(labels)
     selected = CUSTOM_COLUMNS if wanted is None else tuple((spec for spec in CUSTOM_COLUMNS if spec[0] in wanted))
-    missing = [spec for spec in selected if not _column_present(database, spec[0])]
+    created_here = CREATED_COLUMNS.get(_library_key(database), ())
+    missing = [spec for spec in selected
+               if spec[0] not in created_here
+               and ("#" + spec[0]) not in database.field_metadata]
     if not missing: return []
     create = getattr(database, "create_custom_column", None)
     if not callable(create):

@@ -13,7 +13,7 @@ from .. import config
 from ..library import (TOLINO_COLUMN, TOLINO_PROGRESS_COLUMN,
                       TOLINO_READ_COLUMN)
 from ..run_context import RunContext
-from ._support import (OTHER, UUID, CalibreDatabase, PreferencesCase,
+from ._support import (UUID, CalibreDatabase, PreferencesCase,
                        break_settings, dashboard_stub,
                        real_qt_stub, ui_module_for)
 
@@ -109,15 +109,6 @@ class PersistTests(OrchestrationCase):
 
 
 class MirrorTests(OrchestrationCase):
-
-    def reading_database(self):
-        database = CalibreDatabase(
-            {TOLINO_READ_COLUMN: {"datatype": "bool"},
-             TOLINO_PROGRESS_COLUMN: {"datatype": "int"}}, books=[1, 2])
-        database.api.values[("uuid", 1)] = UUID
-        database.api.values[("uuid", 2)] = OTHER
-        return database
-
 
     def all_columns_database(self):
         database = CalibreDatabase(

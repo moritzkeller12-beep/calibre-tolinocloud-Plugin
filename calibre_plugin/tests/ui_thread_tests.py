@@ -9,19 +9,6 @@ from ..errors import TolinoAuthError, TolinoError
 from ._support import UiCase
 
 
-class WorkerDouble:
-
-    def __init__(self):
-        self.thread = None
-        self.runs = 0
-
-    def moveToThread(self, thread):
-        self.thread = thread
-
-    def run(self):
-        self.runs += 1
-
-
 class AuthWorkerTests(UiCase):
 
     def worker(self, **patches):

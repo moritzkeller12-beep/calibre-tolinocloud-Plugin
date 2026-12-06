@@ -14,7 +14,8 @@ from .errors import TolinoError
 from .identifiers import book_uuid, calibre_key
 from .library import column_state, library_scope, update_progress_status, update_read_status, update_tolino_ids
 from .tolino import log_warning, sanitize_error
-from .ui_common import CANCEL_MESSAGE, SUCCEEDED_OUTCOME_KEYS, sync_result_detail, sync_result_text
+from .ui_common import (CANCEL_MESSAGE, SUCCEEDED_OUTCOME_KEYS,
+                        _failed_operations, _operation_line, sync_result_text)
 
 
 def book_key_index(dashboard):
@@ -298,7 +299,9 @@ def report_sync(dialog, outcome, failures, message="", cancelled=False):
     unterschiedlichem Einstieg -- deshalb eine Regel für beide.
     """
     outcome = outcome if isinstance(outcome, dict) else {}
-    detail = sync_result_detail(outcome)
+    failed = _failed_operations(outcome)
+    detail = ('\n'.join(_operation_line(item) for item in failed)
+              if len(failed) > 5 else '')
     result = sync_result_text(outcome, "")
     text_message = str(message or "")
     # Eine konkrete Fehlermeldung hat Vorrang vor einem Abbruchflag: sonst

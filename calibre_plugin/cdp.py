@@ -208,7 +208,7 @@ def _group_alive(group):
     except ProcessLookupError:
         return False
     except OSError:
-        return True
+        pass
     return True
 
 

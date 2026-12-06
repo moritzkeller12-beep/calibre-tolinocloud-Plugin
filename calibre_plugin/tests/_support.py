@@ -109,7 +109,6 @@ def ui_module_for(test_case, qt_stub):
     qt_core = types.ModuleType("qt.core")
     qt_core.QIcon = FakeIcon
     qt_core.QPixmap = FakePixmap
-    qt_core.QByteArray = bytes
     # Der echte Stub zuletzt: er ersetzt jeden Namen, den die Attrappen
     # oben nur belegen.
     for name, value in qt_stub.items():
@@ -118,7 +117,6 @@ def ui_module_for(test_case, qt_stub):
     calibre_gui2 = types.ModuleType("calibre.gui2")
     calibre_gui2.error_dialog = None
     calibre_gui2.info_dialog = None
-    calibre_gui2.get_icons = lambda name, context=None: None
     calibre_actions = types.ModuleType("calibre.gui2.actions")
     calibre_actions.InterfaceAction = object
     calibre.gui2 = calibre_gui2
@@ -165,8 +163,6 @@ def ui_module_for(test_case, qt_stub):
     # not re-export them or import them eagerly.
     ui_module.common = importlib.import_module("calibre_plugin.ui_common")
     ui_module.dashboard = importlib.import_module("calibre_plugin.ui_dashboard")
-    ui_module.dashboard_parts = importlib.import_module(
-        "calibre_plugin.ui_dashboard_parts")
     ui_module.dialogs = importlib.import_module("calibre_plugin.ui_dialogs")
     ui_module.workers = importlib.import_module("calibre_plugin.ui_workers")
     ui_module.sync_results = importlib.import_module("calibre_plugin.sync_results")
@@ -289,15 +285,6 @@ class RecordingMenu:
         return None
 
 
-class RecordingFileDialog:
-
-    answer = ("", "")
-
-    @classmethod
-    def getSaveFileName(cls, *_args, **_kwargs):
-        return cls.answer
-
-
 def real_qt_stub():
     global _REAL_QT_APP
     # Der Ersatz sammelt prozessweit: jeder Dialogtest startet mit leerer Liste.
@@ -338,7 +325,7 @@ def real_qt_stub():
         "QInputDialog": QInputDialog,
         "QMessageBox": RecordingMessageBox,
         "QMenu": RecordingMenu,
-        "QFileDialog": RecordingFileDialog,
+        "QFileDialog": None,
     }
 
 
@@ -464,7 +451,7 @@ class CalibreApi:
     def format_abspath(self, book_id, format_name):
         return self.paths.get((book_id, format_name), "")
 
-    def cover(self, _book_id, as_file=False):
+    def cover(self, _book_id, *_args, **_kwargs):
         return self.cover_data
 
     def set_field(self, column, values):
@@ -490,8 +477,7 @@ class CalibreDatabase:
     def new_api(self):
         return self.api
 
-    def create_custom_column(self, label, name, datatype, is_multiple,
-                             editable=True, display=None):
+    def create_custom_column(self, label, name, datatype, *_args, **_kwargs):
         if self.create_error is not None:
             raise self.create_error
         self.created.append(label)

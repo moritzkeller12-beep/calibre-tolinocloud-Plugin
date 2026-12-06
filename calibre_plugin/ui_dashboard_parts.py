@@ -7,7 +7,7 @@ from .tolino import log_warning, sanitize_error
 from qt.core import (QComboBox, QDialog, QFormLayout, QGroupBox, QHBoxLayout,
                      QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton,
                      QVBoxLayout)
-from .ui_common import COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP, LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP, gui_guard
+from .ui_common import COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP, LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP
 
 
 def _button(text, tip="", slot=None):
@@ -60,19 +60,6 @@ def _ask(dialog, title, text):
     yes = QMessageBox.StandardButton.Yes
     no = QMessageBox.StandardButton.No
     return QMessageBox.question(dialog, title, text, yes | no, no) == yes
-
-
-def _default_buttons(login_button, primary, settings_button):
-    login_button.setAutoDefault(False)
-    settings_button.setAutoDefault(False)
-    primary.setDefault(True)
-
-
-@gui_guard
-def offer_next_step(dialog):
-    """Nach der Anmeldung ist der Hauptknopf der naechste Schritt."""
-    dialog.primary.setDefault(True)
-    dialog.primary.setFocus()
 
 
 def confirm_deletions(dialog, removals, titles=None):
@@ -156,7 +143,9 @@ class DashboardParts:
         self.progress.setVisible(False)
         self.progress_label.setVisible(False)
         self.settings_button = _button('Einstellungen …', 'Upload-Formate und Konten.', self.open_settings)
-        _default_buttons(self.login_button, self.primary, self.settings_button)
+        self.login_button.setAutoDefault(False)
+        self.settings_button.setAutoDefault(False)
+        self.primary.setDefault(True)
         form = QFormLayout()
         for label, widget in (
                 (self.account_quick_label, self.account_quick),

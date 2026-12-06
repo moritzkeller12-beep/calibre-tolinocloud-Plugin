@@ -9,7 +9,6 @@ und anschliessend nur um den CryptoJS-Container ``Salted__`` + Salt ergaenzt.
 Ein Roundtrip durch `_evp_bytes_to_key()` wuerde denselben Fehler auf beiden
 Seiten verstecken.
 """
-import base64
 import unittest
 
 from ..browser_crypto import cryptojs_decrypt
@@ -26,22 +25,13 @@ USERINFOS_BLOB = ("U2FsdGVkX1+Imaq7zN3u/6GuqtezSYk7MbXcjB5gXA7E0wV+xfrT/"
                   "GJbwJBo7BDZwAN7nJi+rA2rZJ6ialFTCw==")
 USERINFOS_PLAIN = '{"hardwareId":"hw-42","refresh":"tok-9"}'
 
-# Salt 0102030405060708, Klartext \xff\xfe\xfa: gueltiges Padding, kein UTF-8.
-BAD_UTF8_BLOB = "U2FsdGVkX18BAgMEBQYHCKOyTjr4WBTk5NFNgncrn6U="
-
-# Letzter Ciphertext-Block ersetzt: das Padding passt nicht mehr.
-BAD_PADDING_BLOB = base64.b64encode(
-    base64.b64decode(TOKEN_BLOB)[:32] + b"\x00" * 16).decode()
-
 
 class DecryptTests(unittest.TestCase):
 
-    def test_a_real_refresh_blob_is_decrypted_exactly(self):
+    def test_real_refresh_and_userinfos_blobs_are_decrypted_exactly(self):
         self.assertEqual(TOKEN_PLAIN, cryptojs_decrypt(TOKEN_BLOB))
         # Auch der Weg, den die Browser-Anmeldung nimmt.
         self.assertEqual(TOKEN_PLAIN, _decrypt_reader_blob(TOKEN_BLOB))
-
-    def test_a_real_userinfos_blob_yields_device_id_and_refresh(self):
         self.assertEqual(USERINFOS_PLAIN, cryptojs_decrypt(USERINFOS_BLOB))
         self.assertEqual("hw-42", _hardware_from_reader_blob(USERINFOS_BLOB))
         self.assertEqual("tok-9",

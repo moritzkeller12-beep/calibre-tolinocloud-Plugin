@@ -34,7 +34,7 @@ class TokenTests(PreferencesCase):
             self.assertFalse(config.set_active_account("A"))
         self.assertEqual("tok-A", config.account_summary("A")["refresh_token"])
 
-    def test_a_state_save_keeps_a_foreign_change_to_the_same_copy(self):
+    def test_a_state_save_merges_local_changes_into_the_current_copy(self):
         config.save_account("A", {"refresh_token": "tok-A", "state": {
             "b1": {"tolino_id": "alt", "calibre_id": 1,
                    "reading": {"read": True}}}})
@@ -47,8 +47,7 @@ class TokenTests(PreferencesCase):
                           "reading": {"read": True}},
                          config.account_by_name("A")["state"]["b1"])
 
-    def test_a_copy_change_discards_the_old_copy_values(self):
-        config.save_account("A", {"refresh_token": "tok-A", "state": {
+        config.save_account("A", {"state": {
             "b1": {"tolino_id": "alt", "reading": {"read": True},
                    "collections": ["Serie"],
                    "meta_verified_fp": "fp"}}})

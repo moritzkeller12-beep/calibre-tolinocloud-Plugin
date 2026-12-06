@@ -16,9 +16,9 @@ from ._support import CalibreDatabase
 ALL_LABELS = [spec[0] for spec in CUSTOM_COLUMNS]
 
 
-class ColumnCreationTests(unittest.TestCase):
+class ColumnTests(unittest.TestCase):
 
-    def test_missing_columns_are_created_with_their_types(self):
+    def test_columns_are_created_and_written_independently(self):
         database = CalibreDatabase(dbpath=self.id())
         created = create_custom_columns(database)
         self.assertEqual(ALL_LABELS, created)
@@ -28,10 +28,6 @@ class ColumnCreationTests(unittest.TestCase):
                           ("tolino_progress", "int"), ("tolino_ignore", "bool")],
                          database.specs)
 
-
-class ColumnWriteTests(unittest.TestCase):
-
-    def test_read_and_progress_are_written_independently(self):
         database = CalibreDatabase(
             {TOLINO_READ_COLUMN: {"datatype": "bool"},
              TOLINO_PROGRESS_COLUMN: {"datatype": "int"}},

@@ -8,7 +8,6 @@ import contextlib
 import functools
 
 from qt.core import QObject, QThread, pyqtSignal
-from .tolino import TolinoError
 
 
 def _widget_deleted(widget):
@@ -168,11 +167,6 @@ def _active_work_thread(dialog):
     return any((getattr(dialog, name, None) is not None for name in ('thread', 'prepare_thread', 'snapshot_thread')))
 
 
-def _dialog_busy(dialog):
-    login = getattr(dialog, "login_thread", None)
-    return _active_work_thread(dialog) or (login is not None and login.isRunning())
-
-
 def _set_enabled(owner, names, enabled):
     for name in names:
         setter = getattr(getattr(owner, name, None), "setEnabled", None)
@@ -191,11 +185,6 @@ def _apply_busy(dialog, busy):
 
 
 LOGIN_NEXT_STEP = "Anmeldung erneut starten; Details stehen im Calibre-Log."
-
-
-def _login_failure_guidance(error):
-    title = error.short if isinstance(error, TolinoError) else ""
-    return str(title or "").strip() or "Anmeldung nicht abgeschlossen"
 
 
 def _failed_operations(outcome):
@@ -228,14 +217,3 @@ def _operation_line(item):
     # Anzeige -- sonst stünde er bei manchen Texten zweimal da.
     detail = str(item.get("error") or "")
     return '- %s%s' % (item.get('label') or 'Schritt', ': ' + detail if detail else '')
-
-
-def sync_result_detail(outcome):
-    """Komplette Liste der gescheiterten Schritte fuer den Detailtext.
-
-    Der sichtbare Text nennt hoechstens fuenf (sonst wird der Dialog
-    unlesbar); bei mehr als fuenf Fehlern steht hier jeder einzelne Schritt
-    mit Titel und Grund. Leer heisst: kein Detailtext noetig.
-    """
-    failed = _failed_operations(outcome if isinstance(outcome, dict) else {})
-    return '\n'.join((_operation_line(item) for item in failed)) if len(failed) > 5 else ''

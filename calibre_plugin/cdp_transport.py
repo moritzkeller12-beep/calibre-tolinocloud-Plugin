@@ -17,10 +17,6 @@ _MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 _WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
-def _accept_value(key):
-    return base64.b64encode(hashlib.sha1(key.encode('ascii') + _WS_GUID).digest()).decode('ascii')
-
-
 # ---------------------------------------------------------------- WebSocket
 
 class _Ws:
@@ -67,11 +63,12 @@ class _Ws:
         # nur ein eigener Eintrag zaehlt, nicht die Zeichenfolge irgendwo
         # im Header.
         connection_tokens = {token.strip().lower() for token in headers.get(b'connection', b'').split(b',')}
+        expected_accept = base64.b64encode(hashlib.sha1(key.encode('ascii') + _WS_GUID).digest()).decode('ascii')
         if (b" 101 " not in status_line
                 or headers.get(b"upgrade", b"").lower() != b"websocket"
                 or b"upgrade" not in connection_tokens
                 or headers.get(b"sec-websocket-accept", b"").decode(
-                    "latin-1") != _accept_value(key)):
+                    "latin-1") != expected_accept):
             sock.close()
             raise OSError('websocket handshake rejected: %s' % status_line[:120].decode('ascii', 'replace'))
         ws = _Ws(sock)
