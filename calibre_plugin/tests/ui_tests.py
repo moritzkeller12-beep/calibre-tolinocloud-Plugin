@@ -187,14 +187,14 @@ class CloudDeleteTests(UiCase):
                          self.ui.dialogs.QMessageBox.calls[-1][2])
 
         dialog.table.selectRow(index["d1"])
-        started = []
+        dialog_calls = []
         with patch.multiple(self.ui.dialogs,
-                QFileDialog=types.SimpleNamespace(getSaveFileName=lambda *_args: ("/tmp/book.epub", "")),
-                start_call=lambda _dialog, call, done, _failed: started.append((call(), done)),
+                QFileDialog=types.SimpleNamespace(getSaveFileName=lambda *_args: dialog_calls.append(_args) or ("/tmp/from-dialog.epub", "")),
+                start_call=lambda _dialog, call, done, _failed: done(call()),
                 info_dialog=lambda *_args, **_kwargs: None), \
              patch("builtins.open", mock_open()) as opened:
             dialog._cached_client = types.SimpleNamespace(download=lambda book_id: b"PK" if book_id == "d1" else b"wrong")
             dialog.download_selected()
-            started[0][1](b"PK")
-        self.assertEqual(("/tmp/book.epub", b"PK"), (dialog._download_path, started[0][0]))
+        self.assertEqual(1, len(dialog_calls))
+        opened.assert_called_once_with("/tmp/from-dialog.epub", "wb")
         opened().write.assert_called_once_with(b"PK")
