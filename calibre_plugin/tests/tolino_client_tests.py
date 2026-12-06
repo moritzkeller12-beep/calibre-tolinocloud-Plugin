@@ -428,27 +428,28 @@ class RetryTests(unittest.TestCase):
         self.assertEqual((1, 4), (calls["register"], calls["devices"]))
         self.assertEqual(HARDWARE, client.hardware)
 
-    def test_a_403_without_a_bot_check_is_not_repeated(self):
-        with patch("calibre_plugin.tolino.time.sleep") as slept, \
-                served(token_server(body=b'{"error": "forbidden"}',
-                                    status=403)) as (client, server):
-            with self.assertRaises(TolinoAuthError) as caught:
-                client.login()
-        self.assertEqual("A01", caught.exception.code)
-        self.assertEqual(1, len(server.requests))
-        self.assertFalse(slept.called)
+    def test_a_403_is_repeated_only_for_a_bot_check_at_the_token_endpoint(self):
+        with self.subTest(endpoint="token"):
+            with patch("calibre_plugin.tolino.time.sleep") as slept, \
+                    served(token_server(body=b'{"error": "forbidden"}',
+                                        status=403)) as (client, server):
+                with self.assertRaises(TolinoAuthError) as caught:
+                    client.login()
+            self.assertEqual("A01", caught.exception.code)
+            self.assertEqual(1, len(server.requests))
+            self.assertFalse(slept.called)
 
-    def test_a_403_away_from_the_token_endpoint_is_no_login_error(self):
-        def responder(_method, _path, _headers, _payload):
-            return 403, {}, b"quota exceeded"
+        with self.subTest(endpoint="api"):
+            def responder(_method, _path, _headers, _payload):
+                return 403, {}, b"quota exceeded"
 
-        with patch("calibre_plugin.tolino.time.sleep") as slept, \
-                served(LocalHTTP(token_and(responder))) as (client, server):
-            client.access, client.expires_at = "acc-1", time.time() + 3600
-            with self.assertRaises(TolinoApiError) as caught:
-                client.fetch_hardware_id()
-        self.assertEqual("N03", caught.exception.code)
-        self.assertFalse(slept.called)
+            with patch("calibre_plugin.tolino.time.sleep") as slept, \
+                    served(LocalHTTP(token_and(responder))) as (client, server):
+                client.access, client.expires_at = "acc-1", time.time() + 3600
+                with self.assertRaises(TolinoApiError) as caught:
+                    client.fetch_hardware_id()
+            self.assertEqual("N03", caught.exception.code)
+            self.assertFalse(slept.called)
 
     def test_the_bot_check_retries_stop_at_the_limit(self):
         def responder(_method, _path, _headers, _payload):
@@ -744,63 +745,46 @@ class RedirectTests(unittest.TestCase):
     def handler(self):
         return tolino_module._SafeRedirects()
 
-    def test_an_https_target_is_followed(self):
-        request = Request("https://cdn.example.test/buch.epub")
-        followed = self.handler().redirect_request(
-            request, None, 302, {}, {},
-            "https://cdn.example.test/neu.epub")
-        self.assertEqual("https://cdn.example.test/neu.epub",
-                         followed.full_url)
+    def test_a_https_redirect_is_followed_with_credentials_only_for_its_origin(self):
+        cases = (
+            ("https://cdn.example.test/neu.epub", None),
+            ("https://bosh.pageplace.de/bosh/rest/neu", "acc"),
+            ("https://bosh.pageplace.de:443/bosh/rest/neu", "acc"),
+            ("https://bosh.pageplace.de:8443/bosh/rest/neu", None),
+        )
+        for target, token in cases:
+            with self.subTest(target=target):
+                followed = self.handler().redirect_request(
+                    self.credentialed_request(), None, 302, {}, {}, target)
+                self.assertEqual(target, followed.full_url)
+                headers = {name.casefold(): value
+                           for name, value in followed.headers.items()}
+                self.assertEqual(token, headers.get("t_auth_token"))
+                self.assertEqual("web", headers.get("client_type"))
+                if token:
+                    self.assertEqual("hw", headers.get("hardware_id"))
+                    self.assertEqual("1", headers.get("reseller_id"))
+                else:
+                    self.assertNotIn("hardware_id", headers)
+                    self.assertNotIn("reseller_id", headers)
 
     def credentialed_request(self):
         return Request("https://bosh.pageplace.de/bosh/rest/sync-data",
                        headers={"t_auth_token": "acc", "hardware_id": "hw",
                                 "reseller_id": "1", "client_type": "web"})
 
-    def test_a_redirect_to_the_same_host_keeps_the_credentials(self):
-        followed = self.handler().redirect_request(
-            self.credentialed_request(), None, 302, {}, {},
-            "https://bosh.pageplace.de/bosh/rest/neu")
-        headers = {name.casefold(): value
-                   for name, value in followed.headers.items()}
-        self.assertEqual("acc", headers.get("t_auth_token"))
-        self.assertEqual("hw", headers.get("hardware_id"))
-
-    def test_a_redirect_to_another_host_drops_the_credentials(self):
-        followed = self.handler().redirect_request(
-            self.credentialed_request(), None, 302, {}, {},
-            "https://cdn.example.test/bosh/rest/neu")
-        headers = {name.casefold(): value
-                   for name, value in followed.headers.items()}
-        for name in ("t_auth_token", "hardware_id", "reseller_id"):
-            self.assertNotIn(name, headers)
-        self.assertEqual("web", headers.get("client_type"))
-
-    def test_an_explicit_default_port_is_the_same_origin(self):
-        followed = self.handler().redirect_request(
-            self.credentialed_request(), None, 302, {}, {},
-            "https://bosh.pageplace.de:443/bosh/rest/neu")
-        headers = {name.casefold(): value
-                   for name, value in followed.headers.items()}
-        self.assertEqual("acc", headers.get("t_auth_token"))
-
-    def test_another_port_is_another_origin(self):
-        followed = self.handler().redirect_request(
-            self.credentialed_request(), None, 302, {}, {},
-            "https://bosh.pageplace.de:8443/bosh/rest/neu")
-        headers = {name.casefold(): value
-                   for name, value in followed.headers.items()}
-        self.assertNotIn("t_auth_token", headers)
-
-    def test_a_malformed_port_is_refused(self):
-        response = types.SimpleNamespace(closed=False)
-        response.close = lambda: setattr(response, "closed", True)
-        with self.assertRaises(TolinoApiError) as caught:
-            self.handler().redirect_request(
-                self.credentialed_request(), response, 302, {}, {},
-                "https://bosh.pageplace.de:abc/bosh/rest/neu")
-        self.assertEqual("N02", caught.exception.code)
-        self.assertTrue(response.closed)
+    def test_unsafe_redirect_targets_are_refused_before_contact(self):
+        for target in ("http://cdn.example.test/neu.epub",
+                       "https://bosh.pageplace.de:abc/bosh/rest/neu"):
+            with self.subTest(target=target):
+                response = types.SimpleNamespace(closed=False)
+                response.close = lambda: setattr(response, "closed", True)
+                with self.assertRaises(TolinoApiError) as caught:
+                    self.handler().redirect_request(
+                        self.credentialed_request(), response, 302, {}, {},
+                        target)
+                self.assertEqual("N02", caught.exception.code)
+                self.assertTrue(response.closed)
 
     def test_an_api_redirect_to_plain_http_is_refused(self):
         """Auch die BOSH-Aufrufe folgen nur ueber den sicheren Handler."""
@@ -815,17 +799,6 @@ class RedirectTests(unittest.TestCase):
                 client._request(tolino_module.BASE_URL + "/inventory/delta")
         self.assertEqual("N02", caught.exception.code)
         self.assertEqual(1, len(server.requests))
-
-    def test_a_plain_http_target_is_refused(self):
-        response = types.SimpleNamespace(closed=False)
-        response.close = lambda: setattr(response, "closed", True)
-        request = Request("https://cdn.example.test/buch.epub")
-        with self.assertRaises(TolinoApiError) as caught:
-            self.handler().redirect_request(
-                request, response, 302, {}, {},
-                "http://cdn.example.test/neu.epub")
-        self.assertEqual("N02", caught.exception.code)
-        self.assertTrue(response.closed)
 
 
 class ReadMarkTests(unittest.TestCase):
@@ -844,25 +817,27 @@ class ReadMarkTests(unittest.TestCase):
             self.assertEqual(READ_TAG, entry["value"]["name"])
             self.assertEqual("system", entry["value"]["category"])
 
-    def test_unreading_removes_only_the_mark_that_exists(self):
+    def test_unreading_removes_every_read_mark_and_keeps_other_tags(self):
         backend = Backend()
         backend.patches = [
             {"op": "add", "path": read_tag_path("d1", "tag-9"),
              "value": {"name": READ_TAG, "category": "system",
                        "revision": 3}},
+            {"op": "add", "path": read_tag_path("d1", "tag-2"),
+             "value": {"name": READ_TAG, "category": "collection",
+                       "revision": 4}},
             {"op": "add", "path": "/publications/d2/tags/tag-8",
              "value": {"name": "Grenzwelten", "category": "collection"}},
         ]
         with write_client(backend) as client:
             client.mark_read_many(["d1", "d2"], finished=False)
         body = backend.patch_bodies[-1]
-        self.assertEqual(1, len(body["patches"]))
-        entry = body["patches"][0]
-        self.assertEqual(("remove", read_tag_path("d1", "tag-9")),
-                         (entry["op"], entry["path"]))
-        self.assertEqual(("system", 3),
-                         (entry["value"]["category"],
-                          entry["value"]["revision"]))
+        self.assertEqual(
+            [("remove", "system", "tag-9", 3),
+             ("remove", "collection", "tag-2", 4)],
+            [(entry["op"], entry["value"]["category"],
+              entry["path"].rsplit("/", 1)[-1], entry["value"]["revision"])
+             for entry in body["patches"]])
 
     def test_a_missing_revision_is_never_sent_as_null(self):
         backend = Backend()
@@ -874,26 +849,6 @@ class ReadMarkTests(unittest.TestCase):
         # Nur der lesende PATCH ging raus; ohne Revision wird nicht geschrieben.
         self.assertEqual([{"revision": None, "patches": []}],
                          backend.patch_bodies)
-
-    def test_unreading_removes_both_cloud_spellings(self):
-        backend = Backend()
-        backend.patches = [
-            {"op": "add", "path": read_tag_path("d1", "tag-1"),
-             "value": {"name": READ_TAG, "category": "system",
-                       "revision": 3}},
-            {"op": "add", "path": read_tag_path("d1", "tag-2"),
-             "value": {"name": READ_TAG, "category": "collection",
-                       "revision": 4}},
-        ]
-        with write_client(backend) as client:
-            client.mark_read_many(["d1"], finished=False)
-        body = backend.patch_bodies[-1]
-        self.assertEqual(
-            [("remove", "system", "tag-1"),
-             ("remove", "collection", "tag-2")],
-            [(entry["op"], entry["value"]["category"],
-              entry["path"].rsplit("/", 1)[-1])
-             for entry in body["patches"]])
 
     def test_an_empty_revision_passed_on_is_refused(self):
         backend = Backend()

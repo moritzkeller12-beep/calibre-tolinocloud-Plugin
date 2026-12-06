@@ -82,7 +82,7 @@ class ThreadLifecycleTests(CommonCase):
 class CallWorkerTests(CommonCase):
     """start_call fuehrt den Aufruf aus und beendet den Thread ueber Signale."""
 
-    def test_the_result_reaches_the_dialog_and_stops_the_thread(self):
+    def test_result_and_error_reach_the_dialog_and_stop_the_thread(self):
         dialog = types.SimpleNamespace()
         results = []
         self.common.start_call(dialog, lambda: 7, results.append,
@@ -91,7 +91,6 @@ class CallWorkerTests(CommonCase):
         self.assertTrue(dialog._call_thread.stopped)
         self.assertIn(dialog._call_worker, self.common._WORKERS)
 
-    def test_an_error_reaches_the_dialog_and_stops_the_thread(self):
         dialog = types.SimpleNamespace()
         failures = []
 

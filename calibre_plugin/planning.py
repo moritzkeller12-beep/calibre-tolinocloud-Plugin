@@ -250,6 +250,21 @@ def syncable_metadata(metadata):
             if not (isinstance(item, dict) and item.get("ignored"))}
 
 
+def _planned_removals(selection):
+    """Cloud-Löschungen aus 3-Tupeln: (Buchschlüssel, tolino-ID, Titel)."""
+    removals, titles = [], {}
+    for uuid_key, tolino_id, title in tuple(
+            (selection or {}).get("cloud_deletions") or ()):
+        tolino_id = str(tolino_id or "").strip()
+        if not tolino_id:
+            continue
+        title = str(title or "")
+        if title:
+            titles[tolino_id] = title
+        removals.append((str(uuid_key or ""), tolino_id))
+    return removals, titles
+
+
 def plan_actions(dialog, context, metadata, state, selection, series_map=None):
     """Turn the confirmed selection into concrete jobs and next state."""
     preferred = normalize_formats(context.preferred_formats)
@@ -267,25 +282,9 @@ def plan_actions(dialog, context, metadata, state, selection, series_map=None):
         item = metadata.get(book_id)
         if not isinstance(item, dict) or not valid_book_uuid(item.get("uuid")):
             continue
-        title = item.get("title") or "ohne Titel"
-        skipped_formats.append(
-            "Buch %s (%s): kein Format %s." %
-            (book_id, title, display))
-    explicit = (selection or {}).get("cloud_deletions")
-    removals, seen, removal_titles = [], set(), {}
-    for entry in tuple(explicit or ()):
-        if not isinstance(entry, (tuple, list)) or len(entry) < 2:
-            continue
-        book_uuid, tolino_id = entry[0], entry[1]
-        title = str(entry[2] or "") if len(entry) > 2 else ""
-        tolino_id = str(tolino_id or "").strip()
-        if not tolino_id:
-            continue
-        if title:
-            removal_titles[tolino_id] = title
-        if tolino_id not in seen:
-            seen.add(tolino_id)
-            removals.append((str(book_uuid or ""), tolino_id))
+        skipped_formats.append("Buch %s (%s): kein Format %s." % (
+            book_id, item.get("title") or "ohne Titel", display))
+    removals, removal_titles = _planned_removals(selection)
     titles = {valid_book_uuid(item.get("uuid")): str(item.get("title") or "")
               for item in (metadata or {}).values() if isinstance(item, dict)}
     titles.pop("", None)

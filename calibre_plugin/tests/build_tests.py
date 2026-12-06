@@ -103,8 +103,8 @@ class PluginArchiveTests(unittest.TestCase):
         # Nicht zerlegbarer Quelltext wird unverändert ausgeliefert.
         self.assertEqual(b"x = (\n", strip_source(b"x = (\n"))
 
-    def test_docstrings_before_a_future_import_are_removed(self):
-        """Ein ``0``-Platzhalter machte den Future-Import ungueltig."""
+    def test_stripping_removes_docstrings_and_comments(self):
+        """Auch vor einem Future-Import bleibt der Quelltext gueltig."""
         cases = (
             (b'"""Modul."""\n'
              b"# Hinweis\n"
@@ -133,8 +133,7 @@ class PluginArchiveTests(unittest.TestCase):
         # Leere Rumpfe behalten ihren Platzhalter.
         self.assertIn(b"    0\n", strip_source(
             b'class Leer:\n    """Nur Text."""\n'))
-
-    def test_a_docstring_followed_by_a_comment_is_still_stripped(self):
+        # Docstring und Kommentar auf derselben Zeile: beides faellt weg.
         source = (b"def answer():\n"
                   b'    """Antwort."""  # Hinweis\n'
                   b"    return 42\n")

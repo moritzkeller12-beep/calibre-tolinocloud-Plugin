@@ -167,31 +167,7 @@ class LoginTests(VaultCase):
         self.assertEqual(2, len(server.server.requests))
         self.assertEqual(["locked", "locked"], probes)
 
-    def test_a_settings_read_is_not_blocked_during_the_exchange(self):
-        """Status und Kontouebersicht bleiben waehrend des Netzes bedienbar."""
-        reads = []
-
-        class ReadProbeServer(TokenServer):
-            def respond(inner, method, path, headers, payload):
-                done = threading.Event()
-
-                def read():
-                    config.settings()
-                    done.set()
-
-                threading.Thread(target=read, daemon=True).start()
-                reads.append(done.wait(2))
-                return super().respond(method, path, headers, payload)
-
-        server = ReadProbeServer()
-        config.save_account("A", {"refresh_token": "start",
-                                  "hardware_id": "hw"})
-        with self.vault(server):
-            client = TOKEN_VAULT.login("A")
-            TOKEN_VAULT.relogin(client)
-        self.assertEqual([True, True], reads)
-
-    def start_blocking_login(self):
+    def start_blocking_exchange(self):
         """Login gegen einen Server, der im Tausch auf ``release`` wartet."""
         inside, release = threading.Event(), threading.Event()
         results = {}
@@ -204,7 +180,8 @@ class LoginTests(VaultCase):
 
         def login():
             try:
-                results["login"] = TOKEN_VAULT.login("A").refresh
+                results["client"] = TOKEN_VAULT.login("A")
+                results["login"] = results["client"].refresh
             except Exception as exc:
                 results["error"] = exc
 
@@ -213,34 +190,77 @@ class LoginTests(VaultCase):
         thread = threading.Thread(target=login, daemon=True)
         return BlockingServer(), thread, inside, release, results
 
-    def test_a_writer_passes_during_the_exchange(self):
-        """Der Tausch haelt nur die Rotationssperre, nicht die Einstellungen."""
-        server, login_thread, inside, release, results = (
-            self.start_blocking_login())
-        written = threading.Event()
+    def test_settings_stay_free_and_writable_during_the_exchanges(self):
+        """Lesen und Schreiben warten nie auf Login oder Relogin.
 
-        def write():
-            results["hardware"] = config.save_hardware_id("A", "hw-2")
-            written.set()
+        Mit der alten gemeinsamen Sperre haenge beides bis zum Ende des
+        Tauschs; die Frist macht das zum Fehlschlag. Nach dem Tausch darf
+        ein unschreibbarer Speicher keinen weiteren Tausch ausloesen.
+        """
+        server, login_thread, inside, release, results = (
+            self.start_blocking_exchange())
+
+        def blocked_write(hardware):
+            """Schreiben, waehrend der Tausch im Netz haengt."""
+            done = threading.Event()
+
+            def write():
+                results["read"] = config.settings()["active_account"]
+                results["hardware"] = config.save_hardware_id("A", hardware)
+                done.set()
+
+            threading.Thread(target=write, daemon=True).start()
+            self.assertTrue(done.wait(2))
+
+        def relogin():
+            try:
+                results["relogin"] = TOKEN_VAULT.relogin(results["client"])
+            except Exception as exc:
+                results["relogin_error"] = exc
 
         with self.vault(server):
             login_thread.start()
             self.assertTrue(inside.wait(5))
-            # Mit der alten gemeinsamen Sperre hinge dieser Thread bis zum
-            # Ende des Tauschs; die Frist macht das zum Fehlschlag.
-            threading.Thread(target=write, daemon=True).start()
-            self.assertTrue(written.wait(2))
+            blocked_write("hw-2")
             release.set()
             login_thread.join(5)
-        self.assertNotIn("error", results)
-        self.assertEqual("rot-1", results["login"])
-        self.assertTrue(results["hardware"])
-        self.assertEqual("hw-2", config.account_summary("A")["hardware_id"])
+            self.assertNotIn("error", results)
+            self.assertEqual("rot-1", results["login"])
+            self.assertEqual(("A", True), (results["read"],
+                                           results["hardware"]))
+            self.assertEqual("hw-2",
+                             config.account_summary("A")["hardware_id"])
+
+            # Derselbe Nachweis fuer den Relogin: der Client kennt rot-1,
+            # getauscht wird der inzwischen gespeicherte Stand.
+            inside.clear()
+            release.clear()
+            relogin_thread = threading.Thread(target=relogin, daemon=True)
+            relogin_thread.start()
+            self.assertTrue(inside.wait(5))
+            blocked_write("hw-3")
+            release.set()
+            relogin_thread.join(5)
+            self.assertNotIn("relogin_error", results)
+            self.assertEqual("rot-2", results["relogin"])
+            self.assertEqual(("A", True), (results["read"],
+                                           results["hardware"]))
+            self.assertEqual("hw-3",
+                             config.account_summary("A")["hardware_id"])
+
+            # Unschreibbare Einstellungen duerfen auch beim Relogin keinen
+            # dritten Tausch ausloesen.
+            break_settings(self)
+            with self.assertRaises(TolinoError):
+                TOKEN_VAULT.relogin(results["client"])
+            self.assertEqual(2, len(server.server.requests))
+            self.assertEqual("rot-2",
+                             config.account_summary("A")["refresh_token"])
 
     def test_a_late_rotation_does_not_overwrite_a_newer_token(self):
         """Abmelden oder neuer Login waehrend des Tauschs gewinnt."""
         server, login_thread, inside, release, results = (
-            self.start_blocking_login())
+            self.start_blocking_exchange())
         with self.vault(server):
             login_thread.start()
             self.assertTrue(inside.wait(5))
@@ -300,17 +320,6 @@ class LoginTests(VaultCase):
             self.assertEqual("rot-2", TOKEN_VAULT.relogin(client))
         self.assertEqual(["start", "rot-1-neu"], server.used_tokens)
         self.assertEqual("rot-2", config.account_summary("A")["refresh_token"])
-
-    def test_relogin_refuses_unreadable_settings_before_the_exchange(self):
-        server = TokenServer()
-        config.save_account("A", {"refresh_token": "start", "hardware_id": "hw"})
-        with self.vault(server):
-            client = TOKEN_VAULT.login("A")
-            break_settings(self)
-            with self.assertRaises(TolinoError):
-                TOKEN_VAULT.relogin(client)
-        self.assertEqual(1, len(server.server.requests))
-        self.assertEqual("rot-1", config.account_summary("A")["refresh_token"])
 
 
 class LockTests(VaultCase):

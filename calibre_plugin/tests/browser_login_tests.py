@@ -51,15 +51,12 @@ class TokenCandidateTests(unittest.TestCase):
         self.assertEqual("", _candidate_age_note([]))
         self.assertIn("unbekannt", _candidate_age_note(["kurz"]))
 
-    def test_a_plain_token_survives_a_missing_decoder(self):
+    def test_without_the_decoder_plain_tokens_pass_and_encrypted_ones_fail(self):
         with no_crypto():
             grabbed = _normalize_live_grab(
                 {"refresh": [BLOB, jwt()], "hardware": []})
-        self.assertEqual(1, len(grabbed["refresh"]))
-        self.assertTrue(grabbed["refresh"][0].startswith("eyJ"))
-
-    def test_only_an_encrypted_token_without_decoder_is_an_error(self):
-        with no_crypto():
+            self.assertEqual(1, len(grabbed["refresh"]))
+            self.assertTrue(grabbed["refresh"][0].startswith("eyJ"))
             with self.assertRaises(TolinoAuthError) as caught:
                 _normalize_live_grab({"refresh": [BLOB], "hardware": []})
         self.assertIn("PyCryptodome", str(caught.exception))

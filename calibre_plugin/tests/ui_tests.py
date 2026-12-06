@@ -365,10 +365,11 @@ class InventoryDialogTests(UiCase):
         self.assertEqual([], dialog.selected_read_changes())
         self.assertEqual(0, dialog._selection_counts()["work"])
 
-    def test_a_click_on_a_choice_cell_matches_the_menu_action(self):
+    def test_a_choice_cell_matches_the_menu_action_and_toggles_back(self):
         clicked = self._dialog()
         clicked.show()
-        click_cell(clicked.table, 0, clicked.ACTION_KEYS.index("read"))
+        column = clicked.ACTION_KEYS.index("read")
+        click_cell(clicked.table, 0, column)
         self.assertEqual([("d1", 1, False, UUID)],
                          clicked.selected_read_changes())
         self.assertEqual(1, clicked._selection_counts()["unread"])
@@ -378,14 +379,9 @@ class InventoryDialogTests(UiCase):
         self.assertEqual(chosen.selected_read_changes(),
                          clicked.selected_read_changes())
 
-    def test_a_second_click_takes_the_choice_back(self):
-        dialog = self._dialog()
-        dialog.show()
-        column = dialog.ACTION_KEYS.index("read")
-        click_cell(dialog.table, 0, column)
-        click_cell(dialog.table, 0, column)
-        self.assertEqual([], dialog.selected_read_changes())
-        self.assertEqual(0, dialog._selection_counts()["work"])
+        click_cell(clicked.table, 0, column)
+        self.assertEqual([], clicked.selected_read_changes())
+        self.assertEqual(0, clicked._selection_counts()["work"])
 
     def test_without_a_marked_row_the_dialog_explains_why(self):
         dialog = self._dialog()
@@ -600,19 +596,21 @@ class DownloadSaveTests(unittest.TestCase):
             dialog._download_finished(data)
         return path, messages
 
-    def test_an_epub_is_saved_under_the_chosen_name(self):
-        path, messages = self.save("buch.epub", b"PK\x03\x04EPUB-DATEN")
-        with open(path, "rb") as handle:
-            self.assertEqual(b"PK\x03\x04EPUB-DATEN", handle.read())
-        self.assertEqual("info", messages[0][0])
-        self.assertIn("buch.epub", messages[0][1][2])
+    def test_epub_and_pdf_are_saved_under_their_real_type(self):
+        with self.subTest(kind="epub"):
+            path, messages = self.save("epub-buch.epub",
+                                       b"PK\x03\x04EPUB-DATEN")
+            with open(path, "rb") as handle:
+                self.assertEqual(b"PK\x03\x04EPUB-DATEN", handle.read())
+            self.assertEqual("info", messages[0][0])
+            self.assertIn("epub-buch.epub", messages[0][1][2])
 
-    def test_a_pdf_is_saved_as_pdf_even_when_epub_was_chosen(self):
-        path, messages = self.save("buch.epub", b"%PDF-1.7")
-        self.assertFalse(os.path.exists(path))
-        with open(path[:-5] + ".pdf", "rb") as handle:
-            self.assertEqual(b"%PDF-1.7", handle.read())
-        self.assertEqual("info", messages[0][0])
+        with self.subTest(kind="pdf"):
+            path, messages = self.save("pdf-buch.epub", b"%PDF-1.7")
+            self.assertFalse(os.path.exists(path))
+            with open(path[:-5] + ".pdf", "rb") as handle:
+                self.assertEqual(b"%PDF-1.7", handle.read())
+            self.assertEqual("info", messages[0][0])
 
     def test_an_existing_adjusted_target_needs_confirmation(self):
         target = os.path.join(self.tmp, "buch.pdf")
@@ -718,13 +716,21 @@ class ConfirmationTests(unittest.TestCase):
     def question_text(self, index=0):
         return self.box.calls[index][3]
 
-    def test_the_deletion_confirmation_names_the_books(self):
+    def test_the_deletion_confirmation_names_the_books_and_answers(self):
         self.ask(self.box.No)
         self.assertFalse(self.parts.confirm_deletions(
             None, [(UUID, "d1")], {"d1": "Der Schwarm"}))
         text = self.question_text()
         self.assertIn("Der Schwarm", text)
         self.assertIn("in Calibre bleibt", text)
+
+        self.ask(self.box.Yes)
+        self.assertTrue(self.parts.confirm_deletions(
+            None, [(UUID, "d1"), ("zweite", "d2")],
+            {"d1": "Der Schwarm", "d2": "Zweites Buch"}))
+        text = self.question_text()
+        self.assertIn("2 Bücher", text)
+        self.assertIn("Zweites Buch", text)
 
     def test_replacing_more_than_twenty_books_names_the_rest(self):
         self.ask(self.box.Yes)
@@ -744,15 +750,6 @@ class ConfirmationTests(unittest.TestCase):
                 self.ask(answer)
                 self.assertEqual(
                     expected, self.parts.confirm_replacements(None, [job]))
-
-    def test_the_deletion_confirmation_accepts_with_yes(self):
-        self.ask(self.box.Yes)
-        self.assertTrue(self.parts.confirm_deletions(
-            None, [(UUID, "d1"), ("zweite", "d2")],
-            {"d1": "Der Schwarm", "d2": "Zweites Buch"}))
-        text = self.question_text()
-        self.assertIn("2 Bücher", text)
-        self.assertIn("Zweites Buch", text)
 
     def sync_stub(self):
         """Dashboard-Doppel mit genau den Widgets, die der Start anfasst."""

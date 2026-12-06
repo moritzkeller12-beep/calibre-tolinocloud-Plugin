@@ -14,11 +14,12 @@ from .identifiers import book_uuid, calibre_key
 from .library import (column_state, library_scope, update_progress_status,
                       update_read_status, update_tolino_ids)
 from .tolino import log_warning, sanitize_error
-from .ui_common import (CANCEL_MESSAGE, sync_result_detail, sync_result_text)
+from .ui_common import (CANCEL_MESSAGE, SUCCEEDED_OUTCOME_KEYS,
+                        sync_result_detail, sync_result_text)
 
 
 def book_key_index(dashboard):
-    """Return all book ids and every key that maps to one of them.
+    """Return all book ids, their key->id mapping and id->state-key mapping.
 
     Calibre UUIDs are authoritative when present. The library-scoped
     fallback is only mapped for books whose UUID field contains a title or
@@ -31,14 +32,16 @@ def book_key_index(dashboard):
     book_ids = list(api.all_book_ids())
     uuids = api.all_field_for("uuid", book_ids) or {}
     scope = library_scope(database)
-    mapping = {}
+    mapping, key_of = {}, {}
     for book_id in book_ids:
         key = book_uuid(uuids.get(book_id))
         if key:
             mapping[key] = book_id
         else:
-            mapping.setdefault(calibre_key(book_id, scope), book_id)
-    return book_ids, mapping
+            key = calibre_key(book_id, scope)
+            mapping.setdefault(key, book_id)
+        key_of[book_id] = key
+    return book_ids, mapping, key_of
 
 
 def refresh_book_rows(dashboard, book_ids):
@@ -63,6 +66,27 @@ def refresh_book_rows(dashboard, book_ids):
                         % sanitize_error(exc))
 
 
+def _write_columns(database, writers, on_failure):
+    """Aktive Spalten einzeln schreiben; eine darf die andere nicht blockieren."""
+    written = 0
+    for enabled, label, write in writers:
+        if not enabled:
+            continue
+        try:
+            written += int(write(database))
+        except Exception as exc:
+            on_failure(label, exc)
+    return written
+
+
+def _refresh_written_rows(dashboard, *update_groups):
+    """Zeilen aller geschriebenen Werte einmal neu zeichnen."""
+    book_ids = {book_id for updates in update_groups
+                for book_id, _value in updates or ()
+                if book_id is not None}
+    refresh_book_rows(dashboard, book_ids)
+
+
 def write_reading_updates(dashboard, read_updates, progress_updates,
                           error_label):
     """Write confirmed values and refresh the affected rows once.
@@ -77,19 +101,56 @@ def write_reading_updates(dashboard, read_updates, progress_updates,
     except Exception as exc:
         log_warning("%s: %s" % (error_label, sanitize_error(exc)))
         return 0
-    written = 0
-    for write, updates in ((update_read_status, read_updates),
-                           (update_progress_status, progress_updates)):
-        if not updates:
-            continue
-        try:
-            written += write(database, updates)
-        except Exception as exc:
-            log_warning("%s: %s" % (error_label, sanitize_error(exc)))
+    written = _write_columns(
+        database,
+        ((bool(read_updates), "Lesestatus",
+          lambda db: update_read_status(db, read_updates)),
+         (bool(progress_updates), "Lesefortschritt",
+          lambda db: update_progress_status(db, progress_updates))),
+        lambda _label, exc: log_warning(
+            "%s: %s" % (error_label, sanitize_error(exc))))
     if written:
-        refresh_book_rows(dashboard, {book_id for book_id, _value
-                                      in read_updates + progress_updates})
+        _refresh_written_rows(dashboard, read_updates, progress_updates)
     return written
+
+
+def _mirror_state(dashboard, state, book_ids, book_ids_by_key, name, columns):
+    """Konto-State in einem Durchlauf sammeln und vorhandene Spalten füllen.
+
+    Alle Bücher beginnen als unbekannt; nur Werte des Kontos überschreiben
+    sie. Eine gesperrte ID-Spalte blockiert die Lesespalten nicht.
+    """
+    id_updates = []
+    read_updates = dict.fromkeys(book_ids)
+    progress_updates = dict.fromkeys(book_ids)
+    for key, entry in state.items():
+        if not isinstance(entry, dict):
+            continue
+        book_id = book_ids_by_key.get(str(key))
+        if book_id is None:
+            continue
+        if entry.get("tolino_id"):
+            id_updates.append((book_id, entry["tolino_id"]))
+        reading = entry.get("reading")
+        if not isinstance(reading, dict):
+            continue
+        if isinstance(reading.get("read"), bool):
+            read_updates[book_id] = reading["read"]
+        progress = reading.get("progress")
+        if isinstance(progress, dict) and "percent" in progress:
+            progress_updates[book_id] = progress.get("percent")
+    written = 0
+    if columns["id"] and name:
+        try:
+            written = update_tolino_ids(
+                dashboard.gui.current_db, id_updates, account_name=name)
+        except Exception as exc:
+            log_warning("tolino-IDs konnten nicht aktualisiert werden: %s"
+                        % sanitize_error(exc))
+        if written:
+            refresh_book_rows(dashboard,
+                              {book_id for book_id, _ in id_updates})
+    return written, list(read_updates.items()), list(progress_updates.items())
 
 
 def mirror_account_reading(dashboard, account_name=None):
@@ -108,47 +169,13 @@ def mirror_account_reading(dashboard, account_name=None):
         name = str(account_name or getattr(dashboard, "account_name", "") or "")
         account = account_by_name(name) or {}
         state = load_state(account.get("state"))
-        book_ids, book_ids_by_key = book_key_index(dashboard)
+        book_ids, book_ids_by_key, _key_of = book_key_index(dashboard)
         if not book_ids:
             return 0
-        database = dashboard.gui.current_db
-        written = 0
-        if columns["id"] and name:
-            id_updates = [
-                (book_ids_by_key[str(key)], entry["tolino_id"])
-                for key, entry in state.items()
-                if isinstance(entry, dict) and entry.get("tolino_id")
-                and str(key) in book_ids_by_key]
-            try:
-                written = update_tolino_ids(database, id_updates,
-                                            account_name=name)
-            except Exception as exc:
-                # Eine gesperrte ID-Spalte darf die Lesespalten nicht
-                # blockieren, genau wie dort je Spalte abgesichert wird.
-                log_warning("tolino-IDs konnten nicht aktualisiert werden: %s"
-                            % sanitize_error(exc))
-            if written:
-                refresh_book_rows(dashboard,
-                                  {book_id for book_id, _ in id_updates})
-        # Erst alle Bücher auf unbekannt setzen, dann die Werte des Kontos
-        # darüberlegen: kein Wert eines anderen Kontos bleibt stehen.
-        read_updates = dict.fromkeys(book_ids)
-        progress_updates = dict.fromkeys(book_ids)
-        for key, entry in state.items():
-            if not isinstance(entry, dict):
-                continue
-            book_id = book_ids_by_key.get(str(key))
-            reading = entry.get("reading")
-            if book_id is None or not isinstance(reading, dict):
-                continue
-            if isinstance(reading.get("read"), bool):
-                read_updates[book_id] = reading["read"]
-            progress = reading.get("progress")
-            if isinstance(progress, dict) and "percent" in progress:
-                progress_updates[book_id] = progress.get("percent")
+        written, read_updates, progress_updates = _mirror_state(
+            dashboard, state, book_ids, book_ids_by_key, name, columns)
         return written + write_reading_updates(
-            dashboard, list(read_updates.items()),
-            list(progress_updates.items()),
+            dashboard, read_updates, progress_updates,
             "Lese-Spalten konnten nicht aktualisiert werden")
     except Exception as exc:
         log_warning("Konto-Spalten konnten nicht aktualisiert werden: %s"
@@ -180,10 +207,7 @@ def _stored_id_updates(dialog, updates, account_name):
     if not account_name or not updates:
         return []
     state = load_state((account_by_name(account_name) or {}).get("state"))
-    _book_ids, book_ids_by_key = book_key_index(dialog)
-    key_of = {}
-    for key, book_id in book_ids_by_key.items():
-        key_of.setdefault(book_id, key)
+    _book_ids, _book_ids_by_key, key_of = book_key_index(dialog)
     found = []
     for book_id, _tolino_id in updates:
         entry = state.get(str(key_of.get(book_id)))
@@ -223,43 +247,35 @@ def persist_sync_result(dialog, updates, worker=None):
             log_warning("Bibliothek gewechselt: Sync-Lauf abgebrochen, es "
                         "wurde nichts gespeichert.")
             return ["Bibliothek gewechselt – Lauf abgebrochen"]
-    failures = []
     writers = [
         # Zuordnungen erst hier bestimmen: ein Lesefehler gilt so als Fehler
         # dieser Spalte, und ohne tolino-ID-Spalte wird nichts vorbereitet.
-        ("id", "tolino-IDs",
+        (bool(columns.get("id")), "tolino-IDs",
          lambda db: update_tolino_ids(
              db, _stored_id_updates(dialog, updates, account_name),
              account_name=account_name)),
     ]
     if account_name and account_name == dialog_account:
         writers.extend([
-            ("read", "Lesestatus",
+            (bool(columns.get("read")), "Lesestatus",
              lambda db: update_read_status(
                  db, list(getattr(worker, "read_updates", ()) or ()))),
-            ("progress", "Lesefortschritt",
+            (bool(columns.get("progress")), "Lesefortschritt",
              lambda db: update_progress_status(
                  db, list(getattr(worker, "progress_updates", ()) or ()))),
         ])
-    written = 0
-    for key, label, write in writers:
-        if not columns.get(key):
-            continue
-        try:
-            written += int(write(dialog.gui.current_db) or 0)
-        except Exception as exc:
-            failures.append(label)
-            log_warning("%s: Schreiben in Calibre fehlgeschlagen: %s"
-                        % (label, sanitize_error(exc)))
+    failures = []
+
+    def _failed(label, exc):
+        failures.append(label)
+        log_warning("%s: Schreiben in Calibre fehlgeschlagen: %s"
+                    % (label, sanitize_error(exc)))
+
+    written = _write_columns(dialog.gui.current_db, writers, _failed)
     if written:
-        # `None` hat keine Zeile in der Ansicht; nur echte Buchnummern.
-        book_ids = {book_id for book_id, _value in updates or ()
-                    if book_id is not None}
-        for attribute in ("read_updates", "progress_updates"):
-            book_ids.update(book_id for book_id, _value
-                            in getattr(worker, attribute, ()) or ()
-                            if book_id is not None)
-        refresh_book_rows(dialog, book_ids)
+        _refresh_written_rows(
+            dialog, updates, getattr(worker, "read_updates", ()),
+            getattr(worker, "progress_updates", ()))
     return failures
 
 
@@ -281,9 +297,8 @@ def sync_failure_heading(outcome):
     «Teilweise fehlgeschlagen» heisst: mindestens eine Aktion wurde wirklich
     übertragen. Der Unterschied gehört in Titel und Text.
     """
-    succeeded = sum(int(outcome.get(key) or 0) for key in (
-        "uploaded", "metadata", "read_marked", "read_unmarked",
-        "collections", "deleted"))
+    succeeded = sum(int(outcome.get(key) or 0)
+                    for key in SUCCEEDED_OUTCOME_KEYS)
     if succeeded:
         return "Teilweise fehlgeschlagen", "Teilweise abgeschlossen: "
     return "Fehlgeschlagen", "Fehlgeschlagen: "

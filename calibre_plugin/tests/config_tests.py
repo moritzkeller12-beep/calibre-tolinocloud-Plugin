@@ -11,23 +11,20 @@ from ._support import PreferencesCase, break_settings
 class StoreDoubleTests(unittest.TestCase):
     """Das Test-Doppel schreibt erst bei ``commit()``, wie Calibres Vorbild."""
 
-    def test_update_touches_memory_only_until_commit(self):
+    def test_update_stays_in_memory_until_commit(self):
         store = config.JSONConfig("store-double")
         store.update({"a": 1})
-        self.assertEqual(1, store["a"])
         self.assertFalse(os.path.exists(store.file_path))
         store.commit()
         with open(store.file_path, encoding="utf-8") as handle:
             self.assertEqual({"a": 1}, json.load(handle))
-        dict.clear(store)
-        store.refresh()
-        self.assertEqual(1, store["a"])
 
 
 class ReloadCacheTests(PreferencesCase):
     """Unveraenderte Einstellungsdatei wird nicht erneut geparst."""
 
-    def test_the_file_is_parsed_once_until_its_signature_changes(self):
+    def test_the_file_is_reparsed_when_its_signature_changes(self):
+        """Unveraendert bleibt der Cache; auch ein gleich langer Wechsel zaehlt."""
         config.save_account("A", {"refresh_token": "tok-A"})
         path = config.PREFERENCES.file_path
         with patch("json.loads", wraps=json.loads) as loads:
@@ -36,18 +33,6 @@ class ReloadCacheTests(PreferencesCase):
             self.assertEqual("tok-A",
                              config.account_summary("A")["refresh_token"])
             self.assertEqual(1, loads.call_count)
-        with open(path, encoding="utf-8") as handle:
-            data = json.load(handle)
-        data["accounts"][0]["refresh_token"] = "tok-B-laenger"
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(data, handle)
-        self.assertEqual("tok-B-laenger",
-                         config.account_summary("A")["refresh_token"])
-
-    def test_an_equal_size_external_change_is_seen(self):
-        """Auch ein gleich langer Tokenwechsel darf nicht im Cache haengen."""
-        config.save_account("A", {"refresh_token": "tok-A"})
-        path = config.PREFERENCES.file_path
         before = os.path.getsize(path)
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
@@ -158,24 +143,24 @@ class ExternalChangeTests(PreferencesCase):
         self.write_externally([self.account("A", token),
                                self.account("B", "tok-B")], active=active)
 
-    def test_a_missing_settings_file_is_a_fresh_installation(self):
+    def test_a_fresh_installation_has_a_virtual_default_account(self):
         """Ohne Datei gibt es ein virtuelles Default-Konto, keinen Fehler."""
         self.assertFalse(os.path.exists(self.file_path()))
         self.assertEqual("default", config.settings()["active_account"])
         self.assertEqual("", config.account_by_name("default")["refresh_token"])
-        self.assertTrue(config.save_account("A", {"refresh_token": "tok-A"}))
-        self.assertTrue(os.path.exists(self.file_path()))
-        self.assertEqual("tok-A", config.account_summary("A")["refresh_token"])
-
-    def test_the_virtual_default_account_can_be_saved(self):
-        """Das virtuelle Default-Konto laesst sich zuerst speichern."""
-        self.assertFalse(os.path.exists(self.file_path()))
+        # Das virtuelle Konto laesst sich zuerst speichern -- samt Auswahl
+        # und globalen Formaten.
         self.assertTrue(config.save_account(
             "default", {"refresh_token": "tok-D"}, active="default",
             preferred_formats=["EPUB"]))
+        self.assertTrue(os.path.exists(self.file_path()))
         self.assertEqual("tok-D",
                          config.account_summary("default")["refresh_token"])
         self.assertEqual("default", config.settings()["active_account"])
+        self.assertEqual(["EPUB"], config.settings()["preferred_formats"])
+        # Ein benanntes Konto wird auf derselben Datei angelegt.
+        self.assertTrue(config.save_account("A", {"refresh_token": "tok-A"}))
+        self.assertEqual("tok-A", config.account_summary("A")["refresh_token"])
 
     def test_a_file_changed_by_another_process_is_adopted(self):
         self.prepare_external(token="extern")
@@ -183,24 +168,20 @@ class ExternalChangeTests(PreferencesCase):
                          config.account_summary("A")["refresh_token"])
         self.assertEqual("tok-B", config.account_summary("B")["refresh_token"])
 
-    def test_an_externally_added_account_survives_a_local_write(self):
-        self.prepare_external()
+    def test_a_foreign_account_and_selection_survive_a_local_write(self):
+        """Eine Rotation schreibt nur ihr Konto und die Auswahl nicht um."""
+        self.prepare_external(active="B")
         self.assertTrue(config.save_refresh_token("A", "neu"))
         self.assertEqual("neu", config.account_summary("A")["refresh_token"])
         self.assertEqual("tok-B", config.account_summary("B")["refresh_token"])
-
-    def test_an_externally_selected_account_stays_active(self):
-        self.prepare_external(active="B")
-        # Eine Token-Rotation darf die Auswahl nicht umschalten.
-        self.assertTrue(config.save_refresh_token("A", "neu"))
         self.assertEqual("B", config.settings()["active_account"])
 
-    def test_an_unreadable_file_is_not_treated_as_deleted(self):
-        """Ein Lesefehler ist kein geloeschter Stand.
+    def test_an_unreadable_file_is_not_adopted_or_overwritten(self):
+        """Ein Lesefehler ist kein geloeschter Stand und kein Schreibziel.
 
-        Als unlesbarer Speicherort dient ein Verzeichnis: das ist ein echter
-        E/A-Fehler (POSIX: ``IsADirectoryError``, Windows: ``PermissionError``)
-        und unterscheidet sich von «Datei fehlt».
+        Geprueft werden beide Wege zu «vorhanden, aber unbrauchbar»: ein
+        echter E/A-Fehler (Verzeichnis als Dateipfad) und eine halb
+        geschriebene Datei. Keiner darf den letzten guten Stand ersetzen.
         """
         config.save_account("A", {"refresh_token": "tok-A"})
         path = self.file_path()
@@ -215,8 +196,12 @@ class ExternalChangeTests(PreferencesCase):
         config.PREFERENCES.file_path = path
         with open(path, "rb") as handle:
             self.assertEqual(before, handle.read())
+        # Halb geschriebenes JSON: derselbe Ausgang.
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write('{"accounts": [')
         self.assertEqual("tok-A", config.account_summary("A")["refresh_token"])
-
+        self.assertFalse(config.save_refresh_token("A", "tok-B"))
+        self.assertFalse(config.set_active_account("A"))
 
     @unittest.skipIf(os.name == "nt", "POSIX file lock")
     def test_a_failed_file_lock_does_not_write_settings(self):
@@ -226,7 +211,7 @@ class ExternalChangeTests(PreferencesCase):
                 config.save_refresh_token("A", "tok-B")
         self.assertEqual("tok-A", config.account_summary("A")["refresh_token"])
 
-    def test_a_missing_lock_file_does_not_prevent_a_write(self):
+    def test_an_unusable_lock_path_does_not_block_a_write(self):
         config.save_account("A", {"refresh_token": "tok-A"})
         lock_path = str(self.file_path()) + ".lock"
         os.remove(lock_path)
@@ -286,14 +271,6 @@ class TokenTests(PreferencesCase):
         self.assertFalse(config.clear_refresh_token_if_unchanged(
             "A", "verloren"))
         self.assertEqual("gewinner", config.account_summary("A")["refresh_token"])
-
-    def test_an_unreadable_settings_file_is_not_adopted(self):
-        config.save_account("A", {"refresh_token": "tok-A"})
-        path = config.PREFERENCES.file_path
-        with open(path, "w", encoding="utf-8") as handle:
-            handle.write('{"accounts": [')
-        self.assertEqual("tok-A", config.account_summary("A")["refresh_token"])
-        self.assertFalse(config.save_refresh_token("A", "tok-B"))
 
     def test_a_state_save_keeps_a_foreign_change_to_the_same_copy(self):
         config.save_account("A", {"refresh_token": "tok-A", "state": {

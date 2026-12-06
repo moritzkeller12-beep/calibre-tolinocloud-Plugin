@@ -330,12 +330,16 @@ class ReportTests(OrchestrationCase):
         self.assertEqual([], recorded["error"])
         self.assertTrue(dashboard.finished)
 
-    def test_a_cancelled_run_reports_a_cancellation(self):
+    def test_a_cancelled_run_is_reported_as_cancelled(self):
         worker = self.worker(outcome={"cancelled": True})
         dashboard = self.dashboard(worker, full_database())
         with self.recorded() as recorded:
             self.sync_completed(dashboard, worker.updates)
+            # Ein Abbruch kann auch als Meldung kommen: kein Fehler daraus.
+            self.ui.sync_results.report_sync(
+                dashboard, {}, [], self.ui.common.CANCEL_MESSAGE, True)
         self.assertIn("Abgebrochen", recorded["info"][0][2])
+        self.assertEqual("Abgebrochen", recorded["info"][1][1])
         self.assertEqual([], recorded["error"])
 
     def test_a_partial_failure_gets_its_own_heading(self):
@@ -355,15 +359,6 @@ class ReportTests(OrchestrationCase):
                 "Netz weg", True)
         self.assertEqual("Fehlgeschlagen", recorded["error"][0][1])
         self.assertEqual([], recorded["info"])
-
-    def test_a_cancel_without_a_message_stays_a_cancel(self):
-        worker = self.worker()
-        dashboard = self.dashboard(worker, full_database())
-        with self.recorded() as recorded:
-            self.ui.sync_results.report_sync(
-                dashboard, {}, [], self.ui.common.CANCEL_MESSAGE, True)
-        self.assertIn("Abgebrochen", recorded["info"][0][1])
-        self.assertEqual([], recorded["error"])
 
     def test_a_closed_window_gets_no_dialog(self):
         worker = self.worker()

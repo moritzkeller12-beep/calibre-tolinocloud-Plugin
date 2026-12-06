@@ -333,7 +333,8 @@ class GroupStopTests(unittest.TestCase):
 
     @POSIX_ONLY
     def test_an_endpoint_that_keeps_answering_is_not_reported_as_stopped(self):
-        wrapper = FakeProcess(exits_on=("terminate",))
+        # Der Wrapper ist schon weg; nur der DevTools-Port antwortet noch.
+        wrapper = FakeProcess(alive=False)
         with patch("calibre_plugin.cdp.os.killpg"), \
                 patch("calibre_plugin.cdp._group_alive", return_value=False), \
                 patch("calibre_plugin.cdp._endpoint_answers",

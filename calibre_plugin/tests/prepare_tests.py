@@ -139,7 +139,8 @@ class ComparisonTests(PrepareCase):
 class OptionalDataTests(PrepareCase):
     """Fehlende Lesewerte bleiben «unbekannt», nicht «ungelesen» oder 0 %."""
 
-    def test_an_unknown_read_status_is_not_reported_as_unread(self):
+    def test_a_failed_optional_fetch_stays_unknown(self):
+        """Fehlende Lesewerte bleiben «unbekannt», nicht «ungelesen» oder 0 %."""
         _worker, emitted = self.prepare(
             FakeClient([CLOUD], read_error=TolinoError("Lesestatus weg")))
         payload = emitted["ready"]
@@ -147,7 +148,6 @@ class OptionalDataTests(PrepareCase):
         self.assertFalse(payload["comparison"][0]["read"].known)
         self.assertNotIn("reading", payload["state"].get(UUID, {}))
 
-    def test_a_failed_progress_fetch_creates_no_progress_value(self):
         _worker, emitted = self.prepare(
             FakeClient([CLOUD], progress_error=TolinoError("Kein Bookmark")))
         payload = emitted["ready"]

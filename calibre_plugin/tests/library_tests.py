@@ -35,15 +35,11 @@ class ColumnCreationTests(unittest.TestCase):
         database = CalibreDatabase(dbpath=self.id())
         created = create_custom_columns(database)
         self.assertEqual(ALL_LABELS, created)
+        self.assertEqual([], create_custom_columns(database))
+        self.assertEqual(ALL_LABELS, database.created)
         self.assertEqual([("tolino_id", "text"), ("tolino_read", "bool"),
                           ("tolino_progress", "int"), ("tolino_ignore", "bool")],
                          database.specs)
-
-    def test_a_second_click_creates_no_duplicates(self):
-        database = CalibreDatabase(dbpath=self.id())
-        create_custom_columns(database)
-        self.assertEqual([], create_custom_columns(database))
-        self.assertEqual(ALL_LABELS, database.created)
 
     def test_another_library_gets_its_own_columns(self):
         first = CalibreDatabase(dbpath=self.id() + "-a")

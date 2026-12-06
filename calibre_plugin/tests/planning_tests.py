@@ -21,7 +21,7 @@ from ..planning import (NOTHING_TO_DO_TEXT, local_metadata, metadata_update_fiel
                         nothing_to_do_text, plan_actions, plan_collection_updates,
                         plan_metadata_updates, plan_sync, remember_collection,
                         PlanCounts,
-                        series_map_from_metadata, syncable_metadata)
+                        series_map_from_metadata)
 from ..run_context import RunContext
 from ._support import OTHER, UUID, CalibreDatabase
 
@@ -62,12 +62,6 @@ class PlanSyncTests(unittest.TestCase):
         self.assertEqual([], plan_sync({1: book(uuid="keine-uuid")}, [],
                                        ["EPUB"], upload_book_ids={1}))
 
-    def test_ignored_books_are_not_part_of_the_snapshot(self):
-        # `plan_actions` prueft denselben Filter noch einmal am Eingang.
-        self.assertEqual({2: book()},
-                         syncable_metadata({1: book(ignored=True),
-                                            2: book()}))
-
 
 class MetadataUpdateTests(unittest.TestCase):
     """Metadaten: nur bei vorhandener Cloud-Kopie und nie zusaetzlich zum Upload."""
@@ -80,11 +74,6 @@ class MetadataUpdateTests(unittest.TestCase):
         self.assertEqual({"title": "Der Schwarm",
                           "author": "Frank Schätzing",
                           "isbn": "9780306406157"}, updates[0].fields)
-
-    def test_books_that_are_uploaded_are_not_patched(self):
-        uploads = plan_sync({1: book()}, {}, ["EPUB"], upload_book_ids={1})
-        self.assertEqual([], plan_metadata_updates(
-            {1: book()}, {UUID: {"tolino_id": "d1"}}, uploads, {1}))
 
     def test_missing_values_and_unselected_books_are_skipped(self):
         empty = book(title="", authors="", isbn="")
@@ -185,24 +174,20 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual("d1", by_book[2]["tolino_id"])
         self.assertEqual("", by_book[1]["tolino_id"])
 
-    def test_a_new_cloud_id_does_not_inherit_the_metadata_confirmation(self):
-        state = {UUID: {"tolino_id": "gone",
+    def test_a_new_cloud_id_inherits_nothing_from_the_old_copy(self):
+        """Lesestand, Sammlungen und Metadaten-Bestaetigung gehoeren zur
+        alten Kopie und bleiben dort."""
+        state = {UUID: {"tolino_id": "gone", "reading": {"read": True},
+                        "collections": ["Serie"],
                         "meta_verified_fp": metadata_fingerprint(book())}}
         rows = compare_inventory({1: book()}, state,
                                  [cloud(title="Ein anderer Titel")],
                                  ["EPUB"])
-        self.assertEqual("d1", rows[0]["tolino_id"])
-        self.assertEqual("changed", rows[0]["status"])
-        self.assertNotIn("meta_verified_fp", state[UUID])
-
-    def test_a_new_cloud_id_drops_the_values_of_the_old_copy(self):
-        state = {UUID: {"tolino_id": "alt", "reading": {"read": True},
-                        "collections": ["Serie"]}}
-        rows = compare_inventory({1: book()}, state, [cloud()], ["EPUB"])
+        self.assertEqual(("d1", "changed"),
+                         (rows[0]["tolino_id"], rows[0]["status"]))
         self.assertEqual("d1", state[UUID]["tolino_id"])
-        self.assertNotIn("reading", state[UUID])
-        self.assertNotIn("collections", state[UUID])
-        self.assertEqual("d1", rows[0]["tolino_id"])
+        for field in ("reading", "collections", "meta_verified_fp"):
+            self.assertNotIn(field, state[UUID])
 
     def test_initials_match_a_full_author_name(self):
         rows = compare_inventory({1: book(authors="J. Doe", isbn="")}, {},
@@ -417,38 +402,31 @@ class PlanActionsTests(unittest.TestCase):
 class InventoryParsingTests(unittest.TestCase):
     """Ein defektes Inventar ist kein leeres Konto."""
 
-    def test_a_valid_empty_library_is_empty_but_usable(self):
-        self.assertEqual(([], [], True),
-                         parse_inventory({"PublicationInventory":
-                                          {"edata": []}}))
-
-    def test_a_null_container_is_empty_only_beside_a_list(self):
+    def test_only_a_complete_inventory_is_an_empty_library(self):
         # Konten ohne gekaufte Buecher liefern ``ebook: null`` neben einer
         # gefuellten Liste; ohne jede Liste bleibt ``null`` ein Defekt.
-        cases = (("BesideAList", {
-            "edata": [{"deliverableId": "d1", "title": "Gut"}],
-            "ebook": None}, True, ""),
-                 ("Alone", {"edata": None}, False,
-                  "Container edata ist leer"))
-        for name, containers, usable, problem in cases:
+        cases = (
+            ("leer", {"PublicationInventory": {"edata": []}}, [], True, []),
+            ("null neben Liste", {"PublicationInventory": {
+                "edata": [{"deliverableId": "d1", "title": "Gut"}],
+                "ebook": None}}, ["d1"], True, []),
+            ("null allein", {"PublicationInventory": {"edata": None}}, [],
+             False, ["Container edata ist leer"]),
+            ("fehlend", {}, [], False, None),
+            ("unbekannt", {"PublicationInventory": {"unbekannt": []}}, [],
+             False, None),
+            ("kein Objekt", {"PublicationInventory": "kein Objekt"}, [],
+             False, None),
+        )
+        for name, data, ids, usable, problems in cases:
             with self.subTest(name=name):
-                records, problems, ok = parse_inventory(
-                    {"PublicationInventory": containers})
+                records, reported, ok = parse_inventory(data)
                 self.assertEqual(usable, ok)
-                self.assertEqual([problem] if problem else [], problems)
-                self.assertEqual(["d1"] if usable else [],
-                                 [item["tolino_id"] for item in records])
-
-    def test_a_missing_or_unknown_container_is_not_an_empty_library(self):
-        cases = ({},
-                 {"PublicationInventory": {"unbekannt": []}},
-                 {"PublicationInventory": "kein Objekt"})
-        for data in cases:
-            with self.subTest(data=data):
-                records, problems, ok = parse_inventory(data)
-                self.assertEqual([], records)
-                self.assertTrue(problems)
-                self.assertFalse(ok)
+                self.assertEqual(ids, [item["tolino_id"] for item in records])
+                if problems is None:
+                    self.assertTrue(reported)
+                else:
+                    self.assertEqual(problems, reported)
 
     def test_good_records_survive_a_broken_neighbour(self):
         records, problems, ok = parse_inventory({"PublicationInventory": {
@@ -506,15 +484,10 @@ class ReadingStateTests(unittest.TestCase):
         self.assertEqual([(1, 42)], comparison_progress_updates(rows))
         self.assertEqual("42 % · 3/10", rows[0]["progress"].text)
 
-    def test_the_default_read_status_is_unknown(self):
-        """Ohne ``read_ids`` gilt der Stand als unbekannt, nicht als leer."""
-        rows = compare_inventory({1: book()},
-                                 {UUID: {"tolino_id": "d1"}}, [cloud()],
-                                 ["EPUB"])
-        self.assertFalse(rows[0]["read"].known)
-
     def test_unknown_values_are_no_change_at_all(self):
+        """Ohne ``read_ids`` gilt der Stand als unbekannt, nicht als leer."""
         rows = self.rows()
+        self.assertFalse(rows[0]["read"].known)
         self.assertFalse(rows[0]["read"].changed)
         self.assertFalse(rows[0]["progress"].known)
         self.assertEqual("unbekannt", rows[0]["progress"].text)

@@ -5,7 +5,7 @@ from functools import partial
 
 from qt.core import QObject, pyqtSignal
 from .ui_common import (CANCEL_MESSAGE, OP_FAILED, OP_NOT_STARTED, OP_SKIPPED,
-                        OP_SUCCEEDED)
+                        OP_SUCCEEDED, OUTCOME_BY_KIND, OUTCOME_ZERO)
 from .token_vault import TOKEN_VAULT
 from .config import (account_by_name, account_secrets, load_state, save_state)
 from .errors import SETTINGS_WRITE_DETAIL
@@ -78,12 +78,8 @@ class SyncWorker(_CancellableWorker):
         self._client = None
         self._done = 0
         self._total = 0
-        self.outcome = {
-            "uploaded": 0, "deleted": 0,
-            "metadata": 0, "read_marked": 0, "read_unmarked": 0,
-            "collections": 0, "skipped": 0, "failed": 0,
-            "cancelled": False, "operations": self.operations,
-        }
+        self.outcome = dict(OUTCOME_ZERO, cancelled=False,
+                            operations=self.operations)
 
     # Abgeleitet statt gepflegt: `_drop_replaced_read_changes()` kürzt
     # `read_changes`, beide Listen müssen dann nicht nachgezogen werden.
@@ -126,16 +122,11 @@ class SyncWorker(_CancellableWorker):
             states[operation["status"]] += 1
             if operation["status"] == OP_SUCCEEDED:
                 kinds[operation["kind"]] += int(operation.get("count") or 1)
-        self.outcome.update(
-            uploaded=kinds["upload"],
-            deleted=kinds["delete"],
-            metadata=kinds["metadata"],
-            read_marked=kinds["read"],
-            read_unmarked=kinds["unread"],
-            collections=kinds["collection"],
-            skipped=states[OP_SKIPPED],
-            failed=states[OP_FAILED],
-            cancelled=bool(self.cancelled))
+        self.outcome.update({key: kinds[kind]
+                             for kind, key in OUTCOME_BY_KIND.items()})
+        self.outcome.update(skipped=states[OP_SKIPPED],
+                            failed=states[OP_FAILED],
+                            cancelled=bool(self.cancelled))
 
     def _fail(self, operation, exc, fatal=False):
         """Einen Schritt als gescheitert zaehlen; `fatal` beendet den Lauf.

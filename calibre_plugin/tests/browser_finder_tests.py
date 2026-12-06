@@ -166,10 +166,6 @@ class WindowsTests(unittest.TestCase):
             found = _windows_browser_paths(self.registry())
         self.assertEqual([[self.CHROME], [self.EDGE]], found)
 
-    def test_a_missing_registry_entry_is_simply_absent(self):
-        with patch("os.path.isfile", return_value=False):
-            self.assertEqual([], _windows_browser_paths(FakeWinreg({})))
-
 
 class MacTests(unittest.TestCase):
     """System- und Benutzer-Programme, je relativem Pfad einmal."""

@@ -65,6 +65,26 @@ OP_SKIPPED = "skipped"
 OP_FAILED = "failed"
 OP_NOT_STARTED = "not_started"
 
+# Ergebniszahlen eines Laufs: Schlüssel, sichtbare Beschriftung und ob der
+# Schlüssel eine erfolgreich übertragene Aktion zählt. Worker, Bericht und
+# Fehlerüberschrift lesen dieselbe Tabelle.
+OUTCOME_FIELDS = (
+    ("uploaded", "hochgeladen", True, "upload"),
+    ("metadata", "Metadaten", True, "metadata"),
+    ("read_marked", "als gelesen markiert", True, "read"),
+    ("read_unmarked", "als ungelesen markiert", True, "unread"),
+    ("collections", "Sammlungen", True, "collection"),
+    ("deleted", "gelöscht", True, "delete"),
+    ("skipped", "übersprungen", False, None),
+    ("failed", "Fehler", False, None),
+)
+OUTCOME_ZERO = tuple((key, 0) for key, _label, _success, _kind
+                     in OUTCOME_FIELDS)
+SUCCEEDED_OUTCOME_KEYS = tuple(
+    key for key, _label, success, _kind in OUTCOME_FIELDS if success)
+OUTCOME_BY_KIND = {kind: key for key, _label, _success, kind
+                   in OUTCOME_FIELDS if kind}
+
 # Threads und Worker bleiben bis zum finished-Signal referenziert: `closeEvent`
 # gibt seine Referenzen ab, waehrend eine `run()`-Methode noch laeuft.
 _THREADS = []
@@ -228,12 +248,7 @@ def sync_result_text(outcome, prefix="Fertig"):
     """Kurzbilanz der erfolgreich übertragenen Aktionen."""
     outcome = outcome if isinstance(outcome, dict) else {}
     parts = []
-    labels = (("uploaded", "hochgeladen"), ("metadata", "Metadaten"),
-              ("read_marked", "als gelesen markiert"),
-              ("read_unmarked", "als ungelesen markiert"),
-              ("collections", "Sammlungen"), ("deleted", "gelöscht"),
-              ("skipped", "übersprungen"), ("failed", "Fehler"))
-    for key, label in labels:
+    for key, label, _success, _kind in OUTCOME_FIELDS:
         count = int(outcome.get(key) or 0)
         if count:
             parts.append("%d %s" % (count, label))
