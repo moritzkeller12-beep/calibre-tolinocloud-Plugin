@@ -1,5 +1,32 @@
 # Änderungen
 
+## 0.1.10
+
+- **Abmelden lässt keinen Access-Token zurück.** Neben dem Refresh-Token werden auch Access-Token, Ablaufzeit und Rotationszeitpunkt aus der Einstellungsdatei entfernt; Konto, Geräte-ID und Sync-Stand bleiben erhalten.
+- **Grosse Bibliotheken bremsen Öffnen und Kontowechsel nicht mehr.** Ohne eine tolino-Spalte wird die Bibliothek nicht mehr durchlaufen; beim ID-Abgleich werden nur geänderte Zeilen geschrieben. Unveränderte Einstellungsdateien werden nicht bei jedem Zugriff neu geparst, sondern nur bei geänderter Signatur.
+- **Marken und Zeilenaktionen bleiben exakt.** Eine entfernte Lesemarke löscht nur ihre eigene Tag-ID, eine zweite aktive Marke bleibt bestehen; ausgeblendete Zeilen eines Gruppenfilters lösen keine Sammelaktion und keine Cloud-Löschung aus.
+- **Die installierte Version wird beim Öffnen automatisch geprüft.** Das Plugin liest die Version auf GitHub (`main`) im Hintergrund und zeigt eine Zeile unter «Schliessen»: «Plugin aktuell 0.1.10», «Vorabversion 0.1.10» oder «Update auf 0.1.11 verfügbar». Die Statuszeile bleibt für Sync-Meldungen frei; ein Knopf ist nicht nötig.
+- **Vergleich und Sync bleiben nach einem Lauf aktuell.** Nach dem Sync werden die Buchzeilen neu geladen; ein erfolgreicher tolino-Abgleich trägt die `calibre_id` sofort ein. Die Lesestatus-Auswahl folgt dem gespeicherten Zustand, nicht nur einem vorhandenen Eintrag.
+- **Token-Erneuerung blockiert die Oberfläche nicht.** Lesende Zugriffe warten nicht mehr auf den Rotations-Lock; nur die Rotation selbst ist serialisiert.
+- **Weiterleitungen und Fehlercodes bleiben sicher.** Beim Wechsel von Schema, Host oder Port werden `Authorization` und Cookies entfernt; ein kaputter Port gilt als unsicherer Link (N02). B03 und N02 stehen auch in lokalen Cloud-Dialogen; die EPUB-/PDF-Prüfung sitzt im Client.
+- **Das Release-Archiv ist auf allen Systemen byte-gleich.** Der Build normalisiert Zeilenenden, damit Vergleich und Prüfsumme stimmen.
+- **Die Browser-Anmeldung startet auch, wenn der Starter vor dem Browser endet.** Unter Windows ist der gestartete Prozess nur ein Starter: er endet nach gemessen 0,15 s, der DevTools-Port antwortet erst nach rund 0,5 s. Das Plugin wartet diese kurze Frist ab, statt den Kandidaten fälschlich als «reagiert nicht» zu verwerfen; unter Linux gilt dasselbe für einen Flatpak-/Snap-Wrapper.
+- **Das Anmeldefenster schliesst auch bei gesperrten Profildateien.** Windows gibt die Cache-Dateien erst kurz nach dem Browserende frei (WinError 32); das Temp-Profil wird jetzt mit Wiederholungen entfernt. Bleibt der Ordner trotzdem gesperrt, gilt das Fenster als geschlossen und die nächste Anmeldung wird nicht mehr mit «Das vorherige Anmeldefenster konnte nicht sicher geschlossen werden» blockiert.
+- **Die Tests laufen auch unter Windows.** POSIX-spezifische Prozessgruppen-Tests werden dort übersprungen, die Linux- und macOS-Fixtures bauen ihre Pfade mit `os.path.join`, und die Qt-Tests nutzen einen Ersatz für `QTest`, wenn Calibres PyQt6 die `Qt6Test`-DLL nicht mitbringt.
+- **Speichern meldet einen Schreibfehler, statt abzubrechen.** Ist die Einstellungsdatei schreibgeschützt oder von aussen gesperrt — unter Windows scheitert dann der atomare Ersatz —, liefern Anmeldung, Token-Rotation und Kontowechsel `False` statt einer Ausnahme, und die Oberfläche meldet «nicht speicherbar». Der Kontowechsel schrieb ausserdem per `__setitem__` am Datei-Lock vorbei.
+- **Ein fehlgeschlagenes Neuladen beim Kontowechsel bleibt nicht stumm.** Scheitert während einer laufenden Anmeldeprüfung das Neuladen der Kontoansicht, protokolliert das Plugin die bereinigte Ursache und stellt die sichtbare Auswahl wieder auf das aktive Konto, sofern es in der Auswahl vorhanden ist. Eine unvollständig aufgebaute Kontoliste bleibt ein bekannter Randfall.
+- **Abgebrochene Antworten gelten als Netzfehler.** Bricht tolino eine HTTP-Antwort mitten im Rumpf ab (`IncompleteRead`, `BadStatusLine`), meldet das Plugin N01 statt E99; ein Abriss beim Lesen des Fehlerkörpers oder beim Download wird genauso behandelt.
+- **Ein Token-Tausch blockiert die Oberfläche nicht mehr.** Die Rotation hält eine eigene Sperrdatei statt der Einstellungssperre; Schliessen, Kontowechsel und Token-Eingabe warten nicht mehr auf das Netz. Zwei Calibre-Instanzen serialisieren den Tausch weiterhin, und ein währenddessen abgemeldeter oder neu angemeldeter Zugang wird von der alten Rotation nicht überschrieben.
+- **Das Dashboard wird nach dem Schliessen freigegeben.** Der Dialog wird nach `exec()` verworfen, statt als Kind des Hauptfensters bestehen zu bleiben.
+- **Das Formatfeld versteht auch «EPUB PDF» und «EPUB; PDF».** Getrennt wird an Komma, Semikolon und Leerraum.
+- **Löschungen ohne UUID räumen den Zustand nicht mehr auf.** Eine reine tolino-Zeile ohne Buchzuordnung hinterlässt keinen leeren Schlüssel in der Einstellungsdatei.
+- **Ein `null`-Container macht den Vergleich nicht mehr unbrauchbar.** Liefert tolino neben einer gefüllten `edata`-Liste `"ebook": null`, gilt das als leere Liste; erst ohne jede Liste bleibt `null` ein Fehler.
+- **Neue tolino-IDs erreichen die Spalte auch ohne abgeschlossenen Lauf.** Beim Öffnen spiegelt das Plugin die im Konto gespeicherten IDs; ein beim Schliessen abgebrochener Upload wird damit beim nächsten Öffnen nachgezogen, ohne unveränderte Zeilen neu zu schreiben.
+- **Die Browser-Anmeldung tauscht den Token nur noch einmal.** Der Access-Token aus dem Anmelde-Tausch wird mitgespeichert, statt beim nächsten Zugriff sofort erneut zu rotieren.
+- **`tools/token_refresh.py` meldet Fehlschläge.** Das Skript endet mit Exit-Code 1, wenn die Einstellungen nicht speicherbar sind oder Konten abgelehnt wurden, und nennt beide Zahlen.
+- **Intern:** Die gitignorierten Live-Tests werden vom normalen Testlauf nicht mehr geladen.
+- **Intern:** Die Plattformunterschiede bei Browserstart und -beendigung sind an einer Stelle gebündelt statt verteilt im Code; die CI läuft zusätzlich unter Windows (Python 3.10 und 3.14) und lädt das Plugin-Archiv nur einmal statt je Job hoch. Token-Sammlungen führen eine gemeinsame Helferfunktion zusammen, und das Warten auf Reste beim Schliessen ist eine Frist.
+
 ## 0.1.09
 
 - **Anmeldung bleibt auch bei parallelen Calibre-Instanzen stabil.** Login, Relogin und Token-Erneuerung teilen sich eine Dateisperre; unter Windows wird auch eine längere Sperre abgewartet, statt die Anmeldung abzubrechen.

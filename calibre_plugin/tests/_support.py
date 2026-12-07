@@ -4,10 +4,8 @@ Enthaelt nur, was die Suite wirklich braucht: der UI-Loader mit Qt-/Calibre-
 Stubs, ein echtes PyQt6-Offscreen-Fenster, ein Loopback-HTTP-Server, die
 Calibre-Datenbankgrenze und das Dashboard-Doppel.
 """
-import base64
 import contextlib
 import importlib
-import json
 import os
 import shutil
 import sys
@@ -19,7 +17,6 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
-from ..errors import TolinoAuthError
 
 # Feste Buch- und Kontokennungen fuer die Fixtures: dieselben Werte in allen
 # Testmodulen, damit eine Buchzeile ueberall denselben Schluessel hat.
@@ -29,7 +26,6 @@ JSON_HEADERS = {"Content-Type": "application/json"}
 
 
 class PreferencesCase(unittest.TestCase):
-    """Jeder Test bekommt einen eigenen Einstellungsspeicher."""
 
     def setUp(self):
         from .. import config
@@ -40,20 +36,7 @@ class PreferencesCase(unittest.TestCase):
                         self._original_preferences)
 
 
-def no_crypto():
-    """Steht fuer eine Installation ohne PyCryptodome."""
-    return patch("calibre_plugin.browser_crypto._aes",
-                 side_effect=TolinoAuthError("PyCryptodome fehlt",
-                                             code="A01"))
-
-
 def break_settings(case):
-    """Einstellungs-Speicherort unschreibbar machen: ein Verzeichnis als Pfad.
-
-    Lesen und Schreiben scheitern dann mit einem echten E/A-Fehler (kein
-    ``FileNotFoundError``) -- das ist der Fall «Datei existiert, ist aber
-    nicht benutzbar». ``case`` traegt das Aufraeumen.
-    """
     from .. import config
 
     broken = tempfile.mkdtemp(prefix="tolino-unreadable-")
@@ -61,15 +44,7 @@ def break_settings(case):
     config.PREFERENCES.file_path = broken
 
 
-def jwt_token(claims):
-    """JWT-foermiger Token mit frei waehlbaren Claims (ohne Signatur)."""
-    segment = base64.urlsafe_b64encode(
-        json.dumps(claims).encode("utf-8")).decode("ascii").rstrip("=")
-    return "eyJhbGciOiJub25lIn0." + segment + ".sig"
-
-
 def record(worker, *names):
-    """Signale eines Workers mitschreiben: Name -> Argument(e)."""
     emitted = {}
     for name in names:
         getattr(worker, name).connect(
@@ -79,7 +54,6 @@ def record(worker, *names):
 
 
 def execute_worker(worker, client, ui, success="ready"):
-    """Worker mit ersetztem Login ausfuehren, Signale mitschreiben."""
     emitted = record(worker, success, "failed")
     with patch.object(ui.workers.TOKEN_VAULT, "login", return_value=client):
         worker.run()
@@ -87,7 +61,6 @@ def execute_worker(worker, client, ui, success="ready"):
 
 
 class FakeSignal:
-    """Minimales Qt-Signal: Slots verbinden, ausloesen, ``fire``-Alias."""
 
     def __init__(self):
         self.slots = []
@@ -114,19 +87,12 @@ _DASHBOARD_FIELDS = {"account_name": "", "account_names": [],
 
 
 def dashboard_stub(**attrs):
-    """Minimales Dashboard mit leeren Worker-Referenzen."""
     values = dict(dict.fromkeys(_WORKER_FIELDS), **_DASHBOARD_FIELDS)
     values.update(attrs)
     return types.SimpleNamespace(**values)
 
 
 def ui_module_for(test_case, qt_stub):
-    """Import ui.py with Calibre and Qt imports stubbed.
-
-    `qt_stub` kommt aus `real_qt_stub()`: Widgets, Tabellen, Enums und
-    Signale sind echt. Nur Icons, Pixmaps und Byte-Arrays bleiben Attrappen --
-    keinen Test interessieren echte Bilddaten.
-    """
 
     class FakeIcon:
         def __init__(self, *args, **kwargs):
@@ -143,7 +109,6 @@ def ui_module_for(test_case, qt_stub):
     qt_core = types.ModuleType("qt.core")
     qt_core.QIcon = FakeIcon
     qt_core.QPixmap = FakePixmap
-    qt_core.QByteArray = bytes
     # Der echte Stub zuletzt: er ersetzt jeden Namen, den die Attrappen
     # oben nur belegen.
     for name, value in qt_stub.items():
@@ -152,7 +117,6 @@ def ui_module_for(test_case, qt_stub):
     calibre_gui2 = types.ModuleType("calibre.gui2")
     calibre_gui2.error_dialog = None
     calibre_gui2.info_dialog = None
-    calibre_gui2.get_icons = lambda name, context=None: None
     calibre_actions = types.ModuleType("calibre.gui2.actions")
     calibre_actions.InterfaceAction = object
     calibre.gui2 = calibre_gui2
@@ -199,8 +163,6 @@ def ui_module_for(test_case, qt_stub):
     # not re-export them or import them eagerly.
     ui_module.common = importlib.import_module("calibre_plugin.ui_common")
     ui_module.dashboard = importlib.import_module("calibre_plugin.ui_dashboard")
-    ui_module.dashboard_parts = importlib.import_module(
-        "calibre_plugin.ui_dashboard_parts")
     ui_module.dialogs = importlib.import_module("calibre_plugin.ui_dialogs")
     ui_module.workers = importlib.import_module("calibre_plugin.ui_workers")
     ui_module.sync_results = importlib.import_module("calibre_plugin.sync_results")
@@ -219,7 +181,6 @@ def ui_module_for(test_case, qt_stub):
 
 
 class UiCase(unittest.TestCase):
-    """Geladenes UI-Modul mit echtem PyQt6 fuer einen Test."""
 
     def setUp(self):
         self.ui = ui_module_for(self, qt_stub=real_qt_stub())
@@ -231,11 +192,6 @@ _REAL_QT_APP = None
 
 
 class _QtObject:
-    """QObject-Ersatz: nur Thread-Zuordnung und deleteLater.
-
-    Signale laufen als Python-Signal, damit Worker ohne echten
-    Qt-Thread testbar bleiben.
-    """
 
     def __init__(self, *args, **_kwargs):
         pass
@@ -248,16 +204,12 @@ class _QtObject:
 
 
 class SyncThread:
-    """Synchroner QThread-Ersatz: ``start()`` fuehrt den Worker aus.
-
-    ``wait_result`` steuert, ob der Lauf beendet ist -- damit laesst sich der
-    Timeout-Pfad ohne echte Wartezeit pruefen.
-    """
 
     def __init__(self, parent=None, wait_result=True):
         self.started = FakeSignal()
         self.finished = FakeSignal()
         self.wait_result = wait_result
+        self.wait_timeout = None
         self.stopped = False
         self.deleted = False
 
@@ -267,8 +219,12 @@ class SyncThread:
     def quit(self, *_args):
         self.stopped = True
 
-    def wait(self, *_args):
+    def wait(self, timeout=None):
+        self.wait_timeout = timeout
         return self.wait_result
+
+    def setParent(self, parent):
+        self.parent = parent
 
     def isFinished(self):
         return self.wait_result
@@ -281,7 +237,6 @@ class SyncThread:
 
 
 class SignalDescriptor:
-    """pyqtSignal-Ersatz: je Instanz ein eigenes Python-Signal."""
 
     def __init__(self, *args, **_kwargs):
         self.name = None
@@ -297,7 +252,6 @@ class SignalDescriptor:
 
 
 class RecordingMessageBox:
-    """QMessageBox-Ersatz: ein echter Dialog wuerde den Testlauf blockieren."""
 
     calls = []
     Yes = 1
@@ -319,7 +273,6 @@ class RecordingMessageBox:
 
 
 class RecordingMenu:
-    """QMenu-Ersatz: sammelt Aktionen; ohne Auswahl liefert exec() None."""
 
     def __init__(self, _parent=None):
         self.actions = []
@@ -332,86 +285,49 @@ class RecordingMenu:
         return None
 
 
-class RecordingFileDialog:
-    """QFileDialog-Ersatz: ohne Auswahl kommt kein Pfad zurueck.
-
-    ``answer`` laesst einen Test einen gewaehlten Speicherort vorgeben;
-    der Standard ist der abgebrochene Dialog.
-    """
-
-    answer = ("", "")
-
-    @classmethod
-    def getSaveFileName(cls, *_args, **_kwargs):
-        return cls.answer
+# QIcon/QPixmap setzt ui_module_for als Doubles; alle anderen Qt-Namen
+# loest der Stub direkt aus PyQt6 auf. Ein neuer Import braucht damit
+# keine zweite Pflegestelle.
+_QT_DOUBLES = {"QIcon", "QPixmap"}
 
 
 def real_qt_stub():
-    """``qt.core``-Ersatz aus echtem PyQt6 (offscreen).
-
-    Widgets, Layouts, Tabellen, Delegates, Flags und Events kommen aus
-    PyQt6. Doubles bleiben nur dort, wo echtes Qt den Testlauf stoeren
-    wuerde: modale Dialoge (QMessageBox, QMenu, QFileDialog) blockieren,
-    ein echter QThread macht die Worker nebenlaeufig, und Signale laufen
-    als Python-Signal. Ohne PyQt6 ueberspringt der Test.
-    """
     global _REAL_QT_APP
     # Der Ersatz sammelt prozessweit: jeder Dialogtest startet mit leerer Liste.
     RecordingMessageBox.calls = []
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     try:
-        from PyQt6.QtCore import QEvent, Qt
-        from PyQt6.QtWidgets import (
-            QApplication, QCheckBox, QComboBox, QDialog, QFormLayout,
-            QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-            QLineEdit, QProgressBar, QPushButton, QStyledItemDelegate,
-            QTableWidget, QTableWidgetItem, QVBoxLayout)
+        from PyQt6 import QtCore, QtWidgets
     except ImportError as exc:
         raise unittest.SkipTest("PyQt6 fehlt: %s" % exc) from exc
     if _REAL_QT_APP is None:
-        _REAL_QT_APP = QApplication.instance() or QApplication([])
-    return {
-        "Qt": Qt,
-        "QEvent": QEvent,
+        _REAL_QT_APP = (QtWidgets.QApplication.instance()
+                        or QtWidgets.QApplication([]))
+    stub = {}
+    for module in (QtCore, QtWidgets):
+        for name in dir(module):
+            if ((name.startswith("Q") or name == "Qt")
+                    and name not in _QT_DOUBLES):
+                stub[name] = getattr(module, name)
+    stub.update({
         "QObject": _QtObject,
         "QThread": SyncThread,
         "pyqtSignal": SignalDescriptor,
-        "QDialog": QDialog,
-        "QVBoxLayout": QVBoxLayout,
-        "QHBoxLayout": QHBoxLayout,
-        "QFormLayout": QFormLayout,
-        "QLabel": QLabel,
-        "QPushButton": QPushButton,
-        "QCheckBox": QCheckBox,
-        "QComboBox": QComboBox,
-        "QGroupBox": QGroupBox,
-        "QProgressBar": QProgressBar,
-        "QLineEdit": QLineEdit,
-        "QHeaderView": QHeaderView,
-        "QTableWidget": QTableWidget,
-        "QTableWidgetItem": QTableWidgetItem,
-        "QStyledItemDelegate": QStyledItemDelegate,
-        "QInputDialog": QInputDialog,
         "QMessageBox": RecordingMessageBox,
         "QMenu": RecordingMenu,
-        "QFileDialog": RecordingFileDialog,
-    }
+        "QFileDialog": None,
+    })
+    return stub
 
 
 # --- Wiederverwendete GUI-Test-Doubles ---------------------------------
 
 
 class LocalHTTP:
-    """Echter HTTP-Server auf Loopback fuer Transport-Tests.
 
-    `responder(method, path, headers, body)` liefert
-    ``(status, headers, body)``. Jede Anfrage landet in ``response.requests``
-    bzw. ``self.requests`` -- der Test beobachtet damit echte Sockets statt
-    `urlopen` zu patchen.
-    """
-
-    def __init__(self, responder):
+    def __init__(self, responder, content_length=None):
         self.responder = responder
+        self.content_length = content_length
         self.requests = []
         self._server = None
         self._thread = None
@@ -441,9 +357,13 @@ class LocalHTTP:
                 self.send_response(status)
                 for key, value in (headers or {}).items():
                     self.send_header(key, value)
-                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Content-Length", str(
+                    outer.content_length
+                    if outer.content_length is not None else len(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
+                if outer.content_length is not None:
+                    self.close_connection = True
 
             do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 
@@ -475,12 +395,6 @@ class LocalHTTP:
 
 @contextlib.contextmanager
 def local_tolino_endpoints(origin, partner_ids=(1, 4, 5, 8)):
-    """Die absoluten Endpunkte des Clients auf den Testserver zeigen lassen.
-
-    Das ist eine echte Konfigurationsumlenkung: der Produktivcode baut
-    weiterhin `urllib`-Requests und spricht echte Sockets, nur eben mit
-    Loopback-Adressen.
-    """
     from .. import tolino as module
     from ..partners import PARTNERS
 
@@ -498,12 +412,6 @@ def local_tolino_endpoints(origin, partner_ids=(1, 4, 5, 8)):
 
 
 class CalibreApi:
-    """Calibres new_api als Grenze: merkt Schreibvorgaenge, kann scheitern.
-
-    Lesen kommt aus ``metadata`` (Buch-ID -> Calibre-Felder), ``paths``
-    (Buch-ID/Format -> Datei) und ``cover``; damit bedienen die Planungs-
-    und Worker-Tests dieselbe Grenze wie die Spaltentests.
-    """
 
     def __init__(self, fail=(), books=None, metadata=None, paths=None,
                  cover=None):
@@ -534,7 +442,7 @@ class CalibreApi:
     def format_abspath(self, book_id, format_name):
         return self.paths.get((book_id, format_name), "")
 
-    def cover(self, _book_id, as_file=False):
+    def cover(self, _book_id, *_args, **_kwargs):
         return self.cover_data
 
     def set_field(self, column, values):
@@ -546,12 +454,6 @@ class CalibreApi:
 
 
 class CalibreDatabase:
-    """Nur die Calibre-Schnittstelle, die das Plugin benutzt.
-
-    ``create_custom_column`` speichert die Spalte wie Calibre, laesst
-    ``field_metadata`` aber unveraendert: dort erscheint sie erst nach
-    einem Neustart.
-    """
 
     def __init__(self, columns=None, fail=(), create_error=None, dbpath="",
                  books=None, metadata=None, paths=None, cover=None):
@@ -566,12 +468,9 @@ class CalibreDatabase:
     def new_api(self):
         return self.api
 
-    def create_custom_column(self, label, name, datatype, is_multiple,
-                             editable=True, display=None):
+    def create_custom_column(self, label, name, datatype, *_args, **_kwargs):
         if self.create_error is not None:
             raise self.create_error
         self.created.append(label)
         self.specs.append((label, datatype))
         return len(self.created)
-
-

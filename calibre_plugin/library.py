@@ -32,13 +32,11 @@ def library_scope(database):
     text = str(getattr(database, "library_id", "") or "").strip()
     if not text:
         text = str(getattr(database, "dbpath", "") or "").strip()
-    if not text:
-        return DEFAULT_LIBRARY_SCOPE
+    if not text: return DEFAULT_LIBRARY_SCOPE
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
 
 
 def _decode_tolino_ids(value):
-    """Return the account map; malformed or plain values are empty."""
     if isinstance(value, dict):
         decoded = value
     elif isinstance(value, str) and value.strip().startswith("{"):
@@ -48,8 +46,7 @@ def _decode_tolino_ids(value):
             return {}
     else:
         return {}
-    if not isinstance(decoded, dict):
-        return {}
+    if not isinstance(decoded, dict): return {}
     return {str(name): str(book_id).strip()
             for name, book_id in decoded.items()
             if name and isinstance(book_id, (str, int)) and str(book_id).strip()}
@@ -72,13 +69,10 @@ def bool_column_available(database, column):
 def bool_column_value(metadata, column):
     """Ja/Nein-Wert einer Spalte: True, False oder None (leer/unbekannt)."""
     value = metadata.get(column, None)
-    if isinstance(value, bool):
-        return value
+    if isinstance(value, bool): return value
     text = str(value if value is not None else "").strip().casefold()
-    if text in _TRUE_VALUES:
-        return True
-    if text in _FALSE_VALUES:
-        return False
+    if text in _TRUE_VALUES: return True
+    if text in _FALSE_VALUES: return False
     return None
 
 
@@ -101,8 +95,7 @@ CUSTOM_COLUMNS = (
 )
 
 # Klartext des Calibre-Typs fuer die Oberflaeche (je Spalte ein Knopf).
-COLUMN_KIND_NAMES = {"text": "Text", "bool": "Ja/Nein",
-                     "int": "Zahl", "float": "Zahl"}
+COLUMN_KIND_NAMES = {'text': 'Text', 'bool': 'Ja/Nein', 'int': 'Zahl', 'float': 'Zahl'}
 
 # Spalten, die dieses Plugin in DIESER Calibre-Sitzung angelegt hat -- je
 # Bibliothek, denn ein Wechsel bringt andere field_metadata. Calibre kennt
@@ -112,19 +105,10 @@ CREATED_COLUMNS = {}
 
 
 def _library_key(database):
-    """Kennung der Bibliothek; LibraryDatabase/Cache tragen dbpath."""
     for holder in (database, getattr(database, "new_api", None)):
         dbpath = getattr(holder, "dbpath", None)
-        if isinstance(dbpath, str) and dbpath:
-            return dbpath
+        if isinstance(dbpath, str) and dbpath: return dbpath
     return id(database)
-
-
-def _column_present(database, label):
-    """True, wenn die Spalte in der Bibliothek (oder in dieser Sitzung) da ist."""
-    if label in CREATED_COLUMNS.get(_library_key(database), ()):
-        return True
-    return ("#" + label) in database.field_metadata
 
 
 def create_custom_columns(database, labels=None):
@@ -143,16 +127,15 @@ def create_custom_columns(database, labels=None):
     ``field_metadata``; bis dahin bleibt sie fuer dieses Plugin unbekannt.
     """
     wanted = None if labels is None else set(labels)
-    selected = (CUSTOM_COLUMNS if wanted is None else
-                tuple(spec for spec in CUSTOM_COLUMNS if spec[0] in wanted))
+    selected = CUSTOM_COLUMNS if wanted is None else tuple((spec for spec in CUSTOM_COLUMNS if spec[0] in wanted))
+    created_here = CREATED_COLUMNS.get(_library_key(database), ())
     missing = [spec for spec in selected
-               if not _column_present(database, spec[0])]
-    if not missing:
-        return []
+               if spec[0] not in created_here
+               and ("#" + spec[0]) not in database.field_metadata]
+    if not missing: return []
     create = getattr(database, "create_custom_column", None)
     if not callable(create):
-        create = getattr(getattr(database, "new_api", None),
-                         "create_custom_column", None)
+        create = getattr(getattr(database, 'new_api', None), 'create_custom_column', None)
     if not callable(create):
         raise RuntimeError(
             "Diese Calibre-Version kennt create_custom_column nicht. Lege "
@@ -184,8 +167,7 @@ _SKIP = object()
 
 
 def _progress_value(value):
-    if value is None:
-        return None
+    if value is None: return None
     try:
         value = round(float(value))
     except (TypeError, ValueError, OverflowError):
@@ -194,22 +176,17 @@ def _progress_value(value):
 
 
 def _update_column(database, column, updates, convert, datatypes):
-    """Gemeinsamer Weg für die informativen Calibre-Spalten."""
-    if not updates or not _column_available(database, column, datatypes):
-        return 0
+    if not updates or not _column_available(database, column, datatypes): return 0
     api = database.new_api
     field_for = getattr(api, "field_for", None)
     values = {}
     for book_id, raw in updates:
-        if book_id is None or not api.has_id(book_id):
-            continue
+        if book_id is None or not api.has_id(book_id): continue
         value = None if raw is None else convert(raw)
-        if value is _SKIP:
-            continue
+        if value is _SKIP: continue
         # Kein Schreibvorgang, wenn der Wert schon stimmt: Calibre markiert
         # sonst bei jedem Vergleich die metadata.opf als geändert.
-        if callable(field_for) and field_for(column, book_id) == value:
-            continue
+        if callable(field_for) and field_for(column, book_id) == value: continue
         values[book_id] = value
     if values:
         api.set_field(column, values)
@@ -223,8 +200,7 @@ def update_read_status(database, updates):
     Lauf bestätigt hat -- sie ist nie Quelle für eine Übertragung. ``None``
     leert sie beim Konto-Wechsel, statt «unbekannt» als ``False`` zu zeigen.
     """
-    return _update_column(database, TOLINO_READ_COLUMN, updates, bool,
-                          ("bool",))
+    return _update_column(database, TOLINO_READ_COLUMN, updates, bool, ('bool',))
 
 
 def update_progress_status(database, updates):
@@ -234,8 +210,7 @@ def update_progress_status(database, updates):
     ein zugeordnetes Buch keinen Bookmark mehr liefert; unbekannte Stände
     werden vom Aufrufer gar nicht erst übergeben.
     """
-    return _update_column(database, TOLINO_PROGRESS_COLUMN, updates,
-                          _progress_value, ("int", "float"))
+    return _update_column(database, TOLINO_PROGRESS_COLUMN, updates, _progress_value, ('int', 'float'))
 
 
 def update_tolino_ids(database, updates, account_name=None):
@@ -246,41 +221,47 @@ def update_tolino_ids(database, updates, account_name=None):
     Konto-Zuordnung: ein blanker Wert liesse sich keinem Konto sicher
     zuordnen und wird durch diesen Schreibvorgang ersetzt.
     """
-    if not updates or TOLINO_COLUMN not in database.field_metadata:
-        return 0
+    if not updates or TOLINO_COLUMN not in database.field_metadata: return 0
     account_name = str(account_name or "").strip()
-    if not account_name:
-        return 0
+    if not account_name: return 0
     api = database.new_api
+    by_book = {book_id: str(tolino_id or "").strip()
+               for book_id, tolino_id in updates
+               if book_id is not None and api.has_id(book_id)}
+    if not by_book: return 0
+    # Ein Lesezugriff fuer alle Buecher: unveraenderte Zeilen werden nicht
+    # geschrieben, damit das Oeffnen einer Bibliothek nichts anfasst.
+    current = api.all_field_for(TOLINO_COLUMN, list(by_book)) or {}
     values = {}
-    for book_id, tolino_id in updates:
-        if book_id is None or not api.has_id(book_id):
-            continue
-        new_id = str(tolino_id or "").strip()
-        account_ids = _decode_tolino_ids(api.field_for(TOLINO_COLUMN, book_id))
+    for book_id, new_id in by_book.items():
+        previous = current.get(book_id)
+        account_ids = _decode_tolino_ids(previous)
         if new_id:
             account_ids[account_name] = new_id
         else:
             account_ids.pop(account_name, None)
-        values[book_id] = (
-            json.dumps(account_ids, ensure_ascii=False, sort_keys=True,
-                       separators=(",", ":")) if account_ids else "")
-    if not values:
-        return 0
+        encoded = json.dumps(account_ids, ensure_ascii=False, sort_keys=True, separators=(',', ':')) if account_ids else ''
+        if encoded != str(previous or ""):
+            values[book_id] = encoded
+    if not values: return 0
     api.set_field(TOLINO_COLUMN, values)
     return len(values)
+
+
+def preferred_format(formats, preferred):
+    available = set(normalize_formats(formats))
+    return next((fmt for fmt in normalize_formats(preferred) if fmt in available), None)
 
 
 def normalize_formats(value):
     """Return canonical format names from Calibre string or iterable values."""
     if isinstance(value, str):
-        values = value.split(",")
+        values = re.split(r"[,;\s]+", value)
     elif isinstance(value, Iterable) and not isinstance(value, (bytes, bytearray)):
         values = value
     else:
         return []
-    cleaned = ("" if part is None else str(part).strip().lstrip(".").upper()
-               for part in values)
+    cleaned = ('' if part is None else str(part).strip().lstrip('.').upper() for part in values)
     return list(dict.fromkeys(text for text in cleaned if text))
 
 
@@ -294,14 +275,12 @@ def safe_format_path(database, book_id, format_name):
     api = database.new_api
     if not api.has_id(book_id):
         raise ValueError("Calibre database has no book with id %r." % (book_id,))
-    missing_path = ("Calibre returned no path for book %r format %s"
-                    % (book_id, format_name))
+    missing_path = 'Calibre returned no path for book %r format %s' % (book_id, format_name)
     try:
         path = api.format_abspath(book_id, format_name)
     except (ValueError, IndexError, KeyError, OSError) as exc:
         raise ValueError(missing_path) from exc
-    if not isinstance(path, str) or not path:
-        raise ValueError(missing_path)
+    if not isinstance(path, str) or not path: raise ValueError(missing_path)
     return path
 
 
@@ -315,15 +294,9 @@ def cover_bytes(database, book_id):
 
 def image_suffix(data):
     """Return a recognized image suffix, or '' for unknown cover bytes."""
-    if not isinstance(data, bytes) or not data:
-        return ""
-    if data.startswith(b"\xff\xd8\xff"):
-        return ".jpg"
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return ".png"
-    if data.startswith((b"GIF87a", b"GIF89a")):
-        return ".gif"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return ".webp"
+    if not isinstance(data, bytes) or not data: return ""
+    if data.startswith(b"\xff\xd8\xff"): return ".jpg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"): return ".png"
+    if data.startswith((b"GIF87a", b"GIF89a")): return ".gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP": return ".webp"
     return ""
-

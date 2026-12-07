@@ -6,11 +6,16 @@ Dateien; die Qt-/Chromium-Stubs richten die Testmodule selbst in
 ``setUpModule`` ein.
 """
 import os
-
-_TESTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests")
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+import unittest
 
 
 def load_tests(loader, _tests, _pattern):
-    """Alle ``*_tests.py`` im Testpaket laden."""
-    return loader.discover(_TESTS, pattern="*_tests.py", top_level_dir=_ROOT)
+    """Alle ``*_tests.py`` im Testpaket laden -- ohne lokale Live-Tests.
+
+    ``live_tests.py`` ist gitignoriert, spricht echte Konten an und wuerde
+    Einmal-Tokens rotieren; der normale Lauf laesst ihn aus.
+    """
+    return unittest.TestSuite(
+        loader.loadTestsFromName('%s.tests.%s' % (__package__, filename[:-3]))
+        for filename in sorted(os.listdir(os.path.join(os.path.dirname(__file__), "tests")))
+        if filename.endswith("_tests.py") and filename != "live_tests.py")

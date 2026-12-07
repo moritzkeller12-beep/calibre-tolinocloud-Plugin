@@ -17,20 +17,13 @@ _MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 _WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
-def _accept_value(key):
-    """Der erwartete ``Sec-WebSocket-Accept``-Wert zu einem Client-Key."""
-    return base64.b64encode(
-        hashlib.sha1(key.encode("ascii") + _WS_GUID).digest()).decode("ascii")
-
-
 # ---------------------------------------------------------------- WebSocket
 
 class _Ws:
     """Minimal RFC6455 client over a plain socket (no dependencies)."""
 
     def __init__(self, sock):
-        self.sock = sock
-        self.buf = b""
+        self.sock, self.buf = sock, b""
 
     @staticmethod
     def connect(host, port, path, timeout=10):
@@ -50,8 +43,7 @@ class _Ws:
             data = b""
             while b"\r\n\r\n" not in data:
                 chunk = sock.recv(4096)
-                if not chunk:
-                    break
+                if not chunk: break
                 data += chunk
         except OSError:
             # Auch ein Timeout beim Handshake ist ein OSError. Ohne das
@@ -70,23 +62,20 @@ class _Ws:
         # Accept-Digest ist ein WebSocket. `Connection` ist eine Kommaliste:
         # nur ein eigener Eintrag zaehlt, nicht die Zeichenfolge irgendwo
         # im Header.
-        connection_tokens = {
-            token.strip().lower()
-            for token in headers.get(b"connection", b"").split(b",")}
+        connection_tokens = {token.strip().lower() for token in headers.get(b'connection', b'').split(b',')}
+        expected_accept = base64.b64encode(hashlib.sha1(key.encode('ascii') + _WS_GUID).digest()).decode('ascii')
         if (b" 101 " not in status_line
                 or headers.get(b"upgrade", b"").lower() != b"websocket"
                 or b"upgrade" not in connection_tokens
                 or headers.get(b"sec-websocket-accept", b"").decode(
-                    "latin-1") != _accept_value(key)):
+                    "latin-1") != expected_accept):
             sock.close()
-            raise OSError("websocket handshake rejected: %s"
-                          % status_line[:120].decode("ascii", "replace"))
+            raise OSError('websocket handshake rejected: %s' % status_line[:120].decode('ascii', 'replace'))
         ws = _Ws(sock)
         ws.buf = rest
         return ws
 
     def _send_frame(self, opcode, payload):
-        """Send one masked, final frame."""
         header = bytearray([0x80 | opcode])
         mask = secrets.token_bytes(4)
         length = len(payload)
@@ -108,27 +97,19 @@ class _Ws:
     def _read_exact(self, n, deadline):
         while len(self.buf) < n:
             remaining = deadline - time.time()
-            if remaining <= 0:
-                raise OSError("websocket read timeout")
+            if remaining <= 0: raise OSError("websocket read timeout")
             self.sock.settimeout(min(remaining, 5))
             try:
                 chunk = self.sock.recv(65536)
             except socket.timeout:
                 # Ein Timeout des 5-Sekunden-Slices ist nicht die Deadline.
                 continue
-            if not chunk:
-                raise OSError("websocket closed")
+            if not chunk: raise OSError("websocket closed")
             self.buf += chunk
         out, self.buf = self.buf[:n], self.buf[n:]
         return out
 
     def _read_frame(self, deadline, pending=0):
-        """Einen Frame lesen: ``(final, opcode, payload)``.
-
-        RFC 6455: FIN/Opcode und MASK/Länge belegen je ein Byte; ``pending``
-        ist die bereits gesammelte Fragmentgröße, damit die Obergrenze vor
-        dem Lesen der Nutzlast greift.
-        """
         header = self._read_exact(2, deadline)
         final = bool(header[0] & 0x80)
         opcode = header[0] & 0x0F
@@ -166,8 +147,7 @@ class _Ws:
                 message = payload
             elif opcode == 0x0 and fragmented_opcode is not None:
                 fragmented.extend(payload)
-                if not final:
-                    continue
+                if not final: continue
                 message = bytes(fragmented)
                 opcode = fragmented_opcode
             else:
@@ -190,7 +170,6 @@ class _Ws:
 
 
 def _http_get_json(url, timeout=5):
-    """Fetch a local DevTools JSON endpoint without using environment proxies."""
     try:
         from urllib.request import ProxyHandler, build_opener
         opener = build_opener(ProxyHandler({}))
@@ -198,5 +177,3 @@ def _http_get_json(url, timeout=5):
             return json.loads(response.read().decode("utf-8", "replace"))
     except (OSError, HTTPException, ValueError):
         return None
-
-

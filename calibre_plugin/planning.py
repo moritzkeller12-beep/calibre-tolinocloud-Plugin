@@ -6,11 +6,10 @@ Planungstests kommen damit ohne UI-Stubs aus.
 import os
 from typing import NamedTuple
 
-from .identifiers import (book_uuid, calibre_key, display_title, state_entry,
-                          valid_book_uuid)
+from .identifiers import book_uuid, calibre_key, display_title, state_entry, valid_book_uuid
 from .library import (TOLINO_READ_COLUMN, bool_column_value, cover_bytes,
                       image_suffix, metadata_ignored, normalize_formats,
-                      safe_format_path)
+                      preferred_format, safe_format_path)
 from .tolino import log_warning
 
 NOTHING_TO_DO_TEXT = "Es war nichts zu übertragen."
@@ -18,8 +17,7 @@ NOTHING_TO_DO_TEXT = "Es war nichts zu übertragen."
 
 def metadata_value(item, name, default=""):
     """Feld aus einem Calibre-Metadatenobjekt oder -Dict lesen."""
-    if hasattr(item, name):
-        return getattr(item, name)
+    if hasattr(item, name): return getattr(item, name)
     return item.get(name, default) if isinstance(item, dict) else default
 
 
@@ -30,11 +28,9 @@ def plural(n, singular, plural_form):
 
 def display_value(value):
     """Anzeigetext fuer Listen, Mengen und Dicts."""
-    if isinstance(value, (list, tuple, set)):
-        return ", ".join(str(x) for x in value)
+    if isinstance(value, (list, tuple, set)): return ", ".join(str(x) for x in value)
     if isinstance(value, dict):
-        return ", ".join("%s: %s" % (key, val)
-                         for key, val in sorted(value.items()))
+        return ', '.join(('%s: %s' % (key, val) for key, val in sorted(value.items())))
     return str(value or "")
 
 
@@ -89,16 +85,11 @@ def plan_sync(metadata_by_id, state, preferred_formats, upload_book_ids):
     preferred_formats = normalize_formats(preferred_formats)
     uploads = []
     for book_id, metadata in metadata_by_id.items():
-        if book_id not in selected_ids or not isinstance(metadata, dict):
-            continue
+        if book_id not in selected_ids or not isinstance(metadata, dict): continue
         identifier = valid_book_uuid(metadata.get("uuid"))
-        if not identifier:
-            continue
-        available = set(normalize_formats(metadata.get("formats")))
-        selected_format = next(
-            (fmt for fmt in preferred_formats if fmt in available), None)
-        if not selected_format:
-            continue
+        if not identifier: continue
+        selected_format = preferred_format(metadata.get("formats"), preferred_formats)
+        if not selected_format: continue
         old = state.get(identifier)
         old_id = old.get("tolino_id") if isinstance(old, dict) else None
         uploads.append(SyncJob(book_id, identifier, selected_format, old_id))
@@ -110,8 +101,7 @@ def series_map_from_metadata(metadata_by_id):
 
     Reine Zuordnung ohne Cloud-Zugriff.
     """
-    if not isinstance(metadata_by_id, dict):
-        return {}
+    if not isinstance(metadata_by_id, dict): return {}
     return {
         book_uuid: series
         for metadata in metadata_by_id.values()
@@ -123,32 +113,27 @@ def series_map_from_metadata(metadata_by_id):
 
 def remember_collection(state, book_uuid, series):
     """Nach erfolgreichem Schreiben: Zuordnung im Zustand merken."""
-    if not isinstance(state, dict) or not str(book_uuid or "").strip():
-        return False
+    if not isinstance(state, dict) or not str(book_uuid or "").strip(): return False
     series = str(series or "").strip()
-    if not series:
-        return False
+    if not series: return False
     entry = state_entry(state, book_uuid, create=True)
     recorded = entry.get("collections")
     if not isinstance(recorded, list):
         recorded = []
         entry["collections"] = recorded
-    if series in recorded:
-        return False
+    if series in recorded: return False
     recorded.append(series)
     return True
 
 
 def plan_collection_updates(series_map, state):
     """Offene Serien-Zuordnungen als (Buch-UUID, Tolino-ID, Serienname)."""
-    if not isinstance(series_map, dict) or not isinstance(state, dict):
-        return []
+    if not isinstance(series_map, dict) or not isinstance(state, dict): return []
     pending = set()
     for uuid, series in series_map.items():
         series = str(series or "").strip()
         entry = state.get(uuid)
-        if not uuid or not series or not isinstance(entry, dict):
-            continue
+        if not uuid or not series or not isinstance(entry, dict): continue
         tolino_id = str(entry.get("tolino_id") or "").strip()
         recorded = entry.get("collections")
         recorded = {
@@ -177,8 +162,9 @@ def plan_metadata_updates(metadata_by_id, state, uploads, only_book_ids):
     `metadata_update_fields` etwas zu schreiben hat. Ob die Cloud schon
     denselben Stand kennt, entscheidet der Vergleich (`meta_verified_fp`),
     nicht diese Planung. `only_book_ids` enthält die vom Nutzer ausgewählten
-    Bücher. Bücher, die ohnehin hochgeladen werden, werden NIE zusätzlich
-    gepatcht – der Upload trägt die Metadaten mit.
+    Bücher.     Bücher, die ohnehin hochgeladen werden, bekommen hier keinen Patch:
+    `SyncWorker._run_uploads` setzt Titel/Autor/ISBN direkt nach dem Upload,
+    weil tolino beim Hochladen nur den Dateinamen als Titel übernimmt.
 
     Returns the planned metadata updates.
     """
@@ -188,18 +174,14 @@ def plan_metadata_updates(metadata_by_id, state, uploads, only_book_ids):
     selected_ids = {str(value) for value in only_book_ids or ()}
     updates = []
     for book_id, metadata in metadata_by_id.items():
-        if str(book_id) not in selected_ids:
-            continue
+        if str(book_id) not in selected_ids: continue
         identifier = valid_book_uuid(metadata.get("uuid"))
-        if not identifier or identifier in upload_uuids:
-            continue
+        if not identifier or identifier in upload_uuids: continue
         old = state_entry(state, identifier)
         tolino_id = str(old.get("tolino_id") or "")
-        if not tolino_id:
-            continue
+        if not tolino_id: continue
         fields = metadata_update_fields(metadata)
-        if not fields:
-            continue
+        if not fields: continue
         updates.append(MetaUpdateRecord(book_id, identifier, tolino_id, fields))
     return updates
 
@@ -216,12 +198,9 @@ def local_metadata(database, context):
     preferred_formats = normalize_formats(context.preferred_formats)
     for book_id in api.all_book_ids():
         item = api.get_metadata(book_id)
-        identifier = (book_uuid(item)
-                      or calibre_key(book_id, context.library_scope))
+        identifier = book_uuid(item) or calibre_key(book_id, context.library_scope)
         identifiers = metadata_value(item, "identifiers", {}) or {}
-        isbn = (metadata_value(item, "isbn", "")
-                or (identifiers.get("isbn", "")
-                    if isinstance(identifiers, dict) else ""))
+        isbn = metadata_value(item, 'isbn', '') or (identifiers.get('isbn', '') if isinstance(identifiers, dict) else '')
         formats = normalize_formats(metadata_value(item, "formats"))
         preferred = [fmt for fmt in preferred_formats if fmt in formats]
         metadata[book_id] = {
@@ -239,8 +218,7 @@ def local_metadata(database, context):
                 database, book_id, preferred),
         }
         if context.columns.get("read"):
-            metadata[book_id]["calibre_read"] = bool_column_value(
-                item, TOLINO_READ_COLUMN)
+            metadata[book_id]['calibre_read'] = bool_column_value(item, TOLINO_READ_COLUMN)
     return metadata
 
 
@@ -248,6 +226,20 @@ def syncable_metadata(metadata):
     """Metadaten ohne die in Calibre als «ignoriert» markierten Bücher."""
     return {book_id: item for book_id, item in (metadata or {}).items()
             if not (isinstance(item, dict) and item.get("ignored"))}
+
+
+def _planned_removals(selection):
+    removals, titles, seen = [], {}, set()
+    for entry in tuple((selection or {}).get("cloud_deletions") or ()):
+        if not isinstance(entry, (list, tuple)) or len(entry) < 2: continue
+        tolino_id = str(entry[1] or "").strip()
+        if not tolino_id or tolino_id in seen: continue
+        seen.add(tolino_id)
+        title = str(entry[2] if len(entry) > 2 else "")
+        if title:
+            titles[tolino_id] = title
+        removals.append((str(entry[0] or ""), tolino_id))
+    return removals, titles
 
 
 def plan_actions(dialog, context, metadata, state, selection, series_map=None):
@@ -258,51 +250,27 @@ def plan_actions(dialog, context, metadata, state, selection, series_map=None):
     syncable = syncable_metadata(metadata)
     syncable_ids = set(syncable)
     requested_uploads = set(selection["uploads"]) & syncable_ids
-    uploads = plan_sync(
-        metadata, state, preferred, upload_book_ids=requested_uploads)
+    uploads = plan_sync(metadata, state, preferred, upload_book_ids=requested_uploads)
     planned_book_ids = {job.book_id for job in uploads}
     skipped_formats = []
     display = ", ".join(preferred) or "EPUB"
     for book_id in requested_uploads - planned_book_ids:
         item = metadata.get(book_id)
-        if not isinstance(item, dict) or not valid_book_uuid(item.get("uuid")):
-            continue
-        title = item.get("title") or "ohne Titel"
-        skipped_formats.append(
-            "Buch %s (%s): kein Format %s." %
-            (book_id, title, display))
-    explicit = (selection or {}).get("cloud_deletions")
-    removals, seen, removal_titles = [], set(), {}
-    for entry in tuple(explicit or ()):
-        if not isinstance(entry, (tuple, list)) or len(entry) < 2:
-            continue
-        book_uuid, tolino_id = entry[0], entry[1]
-        title = str(entry[2] or "") if len(entry) > 2 else ""
-        tolino_id = str(tolino_id or "").strip()
-        if not tolino_id:
-            continue
-        if title:
-            removal_titles[tolino_id] = title
-        if tolino_id not in seen:
-            seen.add(tolino_id)
-            removals.append((str(book_uuid or ""), tolino_id))
+        if not isinstance(item, dict) or not valid_book_uuid(item.get("uuid")): continue
+        skipped_formats.append('Buch %s (%s): kein Format %s.' % (book_id, item.get('title') or 'ohne Titel', display))
+    removals, removal_titles = _planned_removals(selection)
     titles = {valid_book_uuid(item.get("uuid")): str(item.get("title") or "")
               for item in (metadata or {}).values() if isinstance(item, dict)}
     titles.pop("", None)
-    titles.update({str(key): str(value or "")
-                   for key, value in removal_titles.items()})
+    titles.update({str(key): str(value or '') for key, value in removal_titles.items()})
     requested_metadata = set(selection["metadata"]) & syncable_ids
-    meta_updates = plan_metadata_updates(
-        metadata, state, uploads, only_book_ids=requested_metadata)
+    meta_updates = plan_metadata_updates(metadata, state, uploads, only_book_ids=requested_metadata)
     if series_map is None:
         series_map = series_map_from_metadata(syncable)
     jobs, skipped_uploads = upload_jobs(dialog, metadata, uploads)
     skipped_uploads = skipped_formats + list(skipped_uploads)
     planned_meta = {record[0] for record in meta_updates}
-    gaps = {
-        "uploads": len(requested_uploads - planned_book_ids),
-        "metadata": len(requested_metadata - planned_meta),
-    }
+    gaps = {'uploads': len(requested_uploads - planned_book_ids), 'metadata': len(requested_metadata - planned_meta)}
     return {
         "jobs": jobs,
         "metadata": metadata,
@@ -330,12 +298,14 @@ def upload_jobs(dialog, metadata, uploads):
         title = str((metadata.get(book_id) or {}).get("title") or "")
         try:
             path = safe_format_path(dialog.gui.current_db, book_id, fmt)
-            if not os.path.isfile(path):
-                raise ValueError("Datei nicht gefunden: %s" % path)
+            if not os.path.isfile(path): raise ValueError("Datei nicht gefunden: %s" % path)
         except ValueError as exc:
-            skipped_uploads.append(
-                "Buch %s (%s), Format %s: %s"
-                % (book_id, title or "ohne Titel", fmt, exc))
+            # Calibre meldet fehlende Dateien englisch; im Hinweisfenster
+            # soll der Grund auf Deutsch stehen.
+            reason = str(exc)
+            if 'Datei nicht gefunden' not in reason:
+                reason = 'keine Datei in Calibre gefunden'
+            skipped_uploads.append('Buch %s (%s), Format %s: %s' % (book_id, title or 'ohne Titel', fmt, reason))
             continue
         try:
             cover = cover_bytes(dialog.gui.current_db, book_id)
@@ -354,12 +324,11 @@ class PlanCounts:
 
     def __init__(self, preparation, uploads):
         changes = preparation.get("read_changes") or ()
-        self.uploads = int(uploads)
-        self.removals = len(preparation.get("removals") or ())
-        self.metadata = len(preparation.get("meta_updates") or ())
-        self.collections = int(preparation.get("collections") or 0)
-        self.read = sum(1 for change in changes
-                        if len(change) > 2 and change[2])
+        self.uploads, self.removals = (int(uploads), len(preparation.get('removals') or ()))
+        self.metadata, self.collections = len(
+            preparation.get("meta_updates") or ()), int(
+            preparation.get("collections") or 0)
+        self.read = sum((1 for change in changes if len(change) > 2 and change[2]))
         self.unread = len(changes) - self.read
         # Lesestatus kostet je Richtung einen Schritt, nicht je Buch.
         self.steps = (self.uploads + self.removals + self.metadata
@@ -370,12 +339,9 @@ class PlanCounts:
         """Überschrift der geplanten Aktionen."""
         parts = []
         if self.uploads:
-            parts.append("%d %s" % (
-                self.uploads, plural(self.uploads, "Upload", "Uploads")))
+            parts.append('%d %s' % (self.uploads, plural(self.uploads, 'Upload', 'Uploads')))
         if self.removals:
-            parts.append("%d %s" % (
-                self.removals,
-                plural(self.removals, "Löschung", "Löschungen")))
+            parts.append('%d %s' % (self.removals, plural(self.removals, 'Löschung', 'Löschungen')))
         if self.metadata:
             parts.append("%d Metadaten" % self.metadata)
         if self.collections:
@@ -393,7 +359,5 @@ def nothing_to_do_text(preparation):
     uploads = int(gaps.get("uploads") or 0)
     metadata = int(gaps.get("metadata") or 0)
     if uploads or metadata:
-        return NOTHING_TO_DO_TEXT + (
-            "\n\n%d ausgewählte Aktionen konnten nicht eingeplant werden."
-            % (uploads + metadata))
+        return NOTHING_TO_DO_TEXT + '\n\n%d ausgewählte Aktionen konnten nicht eingeplant werden.' % (uploads + metadata)
     return NOTHING_TO_DO_TEXT

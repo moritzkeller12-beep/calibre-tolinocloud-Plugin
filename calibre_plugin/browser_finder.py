@@ -16,9 +16,9 @@ def missing_browser_error(status=""):
     ``status`` ist das Ergebnis der Host-Sonde aus ``find_browsers()``.
     """
     message = (
-        "Kein Chromium-Browser gefunden. Bitte Chrome, Chromium, Brave oder "
-        "Edge installieren – oder in den Einstellungen Zugangstoken und "
-        "Geräte-ID eintragen.")
+        "Kein Chromium-Browser gefunden. Bitte Chrome, Chromium, Brave, "
+        "Edge, Vivaldi oder Opera installieren – oder in den Einstellungen "
+        "Zugangstoken und Geräte-ID eintragen.")
     if status == "unavailable" and in_flatpak_sandbox():
         return (
             "Calibre läuft als Flatpak, aber «flatpak-spawn» fehlt. "
@@ -59,10 +59,8 @@ _FLATPAK_BROWSER_APPS = (
 
 
 def _sandbox_host_launchers():
-    """Discover host Chromium launchers; returns ``(launchers, status)``."""
     spawn = shutil.which("flatpak-spawn")
-    if not spawn:
-        return [], "unavailable"
+    if not spawn: return [], "unavailable"
     script = (
         "for b in HOST_COMMAND_LIST; do "
         "p=$(command -v \"$b\") && { echo \"NATIVE $p\"; break; }; done; "
@@ -81,29 +79,21 @@ def _sandbox_host_launchers():
     except (OSError, subprocess.SubprocessError):
         return [], ""
     output = proc.stdout or ""
-    if proc.returncode != 0 and not output.strip():
-        return [], "denied"
+    if proc.returncode != 0 and not output.strip(): return [], "denied"
     commands = dict(_FLATPAK_BROWSER_APPS)
     launchers = []
     for line in output.splitlines():
         kind, _, value = line.partition(" ")
         value = value.strip()
-        if not value:
-            continue
+        if not value: continue
         if kind == "NATIVE":
             launchers.append([spawn, "--host", value])
         elif kind == "FLATPAK" and value in commands:
-            launchers.append([spawn, "--host", "flatpak", "run",
-                              "--command=%s" % commands[value], value])
+            launchers.append([spawn, '--host', 'flatpak', 'run', '--command=%s' % commands[value], value])
     return launchers, ("ok" if launchers else "empty")
 
 
 def _collect_candidates(home=None):
-    """(Kandidaten, Status der Host-Sonde) -- Status ist "" ohne Sonde.
-
-    User-directory checks are used for Flatpak and Snap apps; host probing
-    runs only from inside a Flatpak sandbox.
-    """
     home = home or os.path.expanduser("~")
     flat = os.path.join(home, ".var", "app")
     snap = os.path.join(home, "snap")
@@ -116,17 +106,14 @@ def _collect_candidates(home=None):
     for path in ("/usr/lib/chromium/chromium",
                  "/opt/google/chrome/chrome",
                  "/snap/bin/chromium"):
-        if not (os.path.isfile(path) and os.access(path, os.X_OK)):
-            continue
-        if any(path == argv[0] for argv in found):
-            continue
+        if not (os.path.isfile(path) and os.access(path, os.X_OK)): continue
+        if any(path == argv[0] for argv in found): continue
         found.append([path])
     flatpak_bin = shutil.which("flatpak")
     if flatpak_bin and os.path.isdir(flat):
         for app_id, command in _FLATPAK_BROWSER_APPS:
             if os.path.isdir(os.path.join(flat, app_id)):
-                found.append([flatpak_bin, "run", "--command=%s" % command,
-                              app_id])
+                found.append([flatpak_bin, 'run', '--command=%s' % command, app_id])
     snap_bin = shutil.which("snap")
     if snap_bin and os.path.isdir(os.path.join(snap, "chromium")):
         found.append([snap_bin, "run", "chromium"])
@@ -138,7 +125,6 @@ def _collect_candidates(home=None):
 
 
 def _windows_browser_paths(winreg_module=None):
-    """Nur von Windows registrierte Browser: App-Paths, keine geratenen Ordner."""
     if winreg_module is None:
         try:
             import winreg as winreg_module
@@ -157,8 +143,7 @@ def _windows_browser_paths(winreg_module=None):
             for executable in ("chrome.exe", "chromium.exe", "brave.exe",
                                "msedge.exe", "vivaldi.exe", "opera.exe"):
                 try:
-                    key = winreg_module.OpenKey(
-                        root, app_paths + "\\" + executable, 0, access)
+                    key = winreg_module.OpenKey(root, app_paths + '\\' + executable, 0, access)
                 except OSError:
                     continue
                 try:
@@ -168,24 +153,17 @@ def _windows_browser_paths(winreg_module=None):
                 finally:
                     winreg_module.CloseKey(key)
                 path = str(value or "").strip().strip('"')
-                if not path:
-                    continue
+                if not path: continue
                 path = os.path.expandvars(path)
-                if not os.path.isfile(path):
-                    continue
+                if not os.path.isfile(path): continue
                 normalized = os.path.normcase(os.path.abspath(path))
-                if normalized in seen:
-                    continue
+                if normalized in seen: continue
                 seen.add(normalized)
                 found.append([path])
     return found
 
 
 def _macos_browser_paths(home=None):
-    """Browser in den macOS-Programmverzeichnissen (System und Benutzer).
-
-    Je relativem Pfad zaehlt der erste Treffer; nur macOS nutzt diese Pfade.
-    """
     home = home or os.path.expanduser("~")
     found, seen = [], set()
     for root in ("/Applications", os.path.join(home, "Applications")):
@@ -193,7 +171,9 @@ def _macos_browser_paths(home=None):
                 "Google Chrome.app/Contents/MacOS/Google Chrome",
                 "Chromium.app/Contents/MacOS/Chromium",
                 "Brave Browser.app/Contents/MacOS/Brave Browser",
-                "Microsoft Edge.app/Contents/MacOS/Microsoft Edge"):
+                "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                "Vivaldi.app/Contents/MacOS/Vivaldi",
+                "Opera.app/Contents/MacOS/Opera"):
             path = os.path.join(root, relative_path)
             if relative_path not in seen and os.path.isfile(path):
                 found.append([path])
@@ -204,8 +184,6 @@ def _macos_browser_paths(home=None):
 def find_browsers(home=None):
     """Alle Kandidaten inkl. Plattformpfade und Status der Host-Sonde."""
     found, status = _collect_candidates(home)
-    if sys.platform == "win32":
-        return found + _windows_browser_paths(), status
-    if sys.platform == "darwin":
-        return found + _macos_browser_paths(), status
+    if sys.platform == "win32": return found + _windows_browser_paths(), status
+    if sys.platform == "darwin": return found + _macos_browser_paths(), status
     return found, status

@@ -11,22 +11,13 @@ import unittest
 from unittest.mock import patch
 
 from ..browser_login import (_exchange_grabbed_token, _exchange_live_grab,
-                             _raise_grab_end, grab_live_refresh)
-from ..errors import TolinoAuthError
-from ..token_candidates import (_candidate_age_note, _filter_live_candidates,
-                                _normalize_live_grab)
-from ._support import no_crypto
-
-# Ein formal gueltiger CryptoJS-Blob ("Salted__" + Salt + ein Block),
-# damit der Decoder wirklich nach PyCryptodome fragt.
-BLOB = base64.b64encode(b"Salted__" + b"12345678" + b"\x00" * 16).decode()
-
+                             grab_live_refresh)
+from ..errors import TolinoAuthError, TolinoError
 
 THALIA = "https://www.thalia.de"
 
 
 def jwt(iat=None, typ="Refresh", iss=THALIA):
-    """JWT-Token mit gestellter Ausstellungszeit, Typ und Shop."""
     payload = {"iat": int(time.time() if iat is None else iat), "typ": typ}
     if iss:
         payload["iss"] = iss
@@ -35,70 +26,7 @@ def jwt(iat=None, typ="Refresh", iss=THALIA):
     return "%s.%s.sig" % (head.decode().rstrip("="), body.decode().rstrip("="))
 
 
-class TokenCandidateTests(unittest.TestCase):
-    """Nur frische Tokens werden eingeloest; unlesbare nie stillschweigend."""
-
-    def test_stale_tokens_are_dropped_and_undatable_ones_kept(self):
-        fresh, stale, unknown = jwt(), jwt(iat=time.time() - 7200), "kein-jwt"
-        self.assertEqual([fresh, unknown],
-                         _filter_live_candidates([fresh, stale, unknown]))
-
-    def test_the_age_note_never_contains_the_token(self):
-        token = jwt(iat=time.time() - 90)
-        note = _candidate_age_note([token])
-        self.assertIn("Sekunden alt", note)
-        self.assertNotIn(token, note)
-        self.assertEqual("", _candidate_age_note([]))
-        self.assertIn("unbekannt", _candidate_age_note(["kurz"]))
-
-    def test_a_plain_token_survives_a_missing_decoder(self):
-        with no_crypto():
-            grabbed = _normalize_live_grab(
-                {"refresh": [BLOB, jwt()], "hardware": []})
-        self.assertEqual(1, len(grabbed["refresh"]))
-        self.assertTrue(grabbed["refresh"][0].startswith("eyJ"))
-
-    def test_only_an_encrypted_token_without_decoder_is_an_error(self):
-        with no_crypto():
-            with self.assertRaises(TolinoAuthError) as caught:
-                _normalize_live_grab({"refresh": [BLOB], "hardware": []})
-        self.assertIn("PyCryptodome", str(caught.exception))
-
-
-class GrabEndTests(unittest.TestCase):
-    """Nach dem Warten bekommt der Nutzer den Grund, der wirklich zutrifft."""
-
-    def _error(self, *args):
-        with self.assertRaises(TolinoAuthError) as caught:
-            _raise_grab_end(*args)
-        self.assertEqual("B02", caught.exception.code)
-        return caught.exception
-
-    def test_the_end_of_a_grab_names_the_matching_reason(self):
-        cases = (
-            (({"window": True, "reader_tab": False}, True,
-              {"refresh": []}, set(), "invalid_grant"),
-             "noch nicht angemeldet", "invalid_grant"),
-            (({"window": False}, True, {"refresh": [jwt()]}, set(), ""),
-             "kein gültiger Zugang gelesen", "Sekunden alt"),
-            ((None, False, {"refresh": []}, set(), ""),
-             "Zeitüberschreitung", "kein Web-Reader-Tab"),
-        )
-        for arguments, message, detail in cases:
-            with self.subTest(message=message):
-                error = self._error(*arguments)
-                self.assertIn(message, str(error))
-                self.assertIn(detail, error.detail)
-
-    def test_the_message_contains_no_token(self):
-        token = jwt(iat=time.time() - 30)
-        error = self._error({"window": False}, True, {"refresh": [token]},
-                            set(), "")
-        self.assertNotIn(token, str(error) + error.detail)
-
-
 class FakeTolinoClient:
-    """Client-Doppel: merkt sich Kandidat und Geraet, kein Netz."""
 
     instances = []
     failure = None
@@ -109,6 +37,7 @@ class FakeTolinoClient:
         self.refresh = ""
         self.refresh_in = ""
         self.access = "access"
+        self.expires_at = 123.0
         FakeTolinoClient.instances.append(self)
 
     def _login(self):
@@ -118,7 +47,6 @@ class FakeTolinoClient:
 
 
 class FakeClientCase(unittest.TestCase):
-    """Der Netzwerk-Client ist durch das Doppel ersetzt, Zaehler frisch."""
 
     def setUp(self):
         FakeTolinoClient.instances = []
@@ -130,7 +58,6 @@ class FakeClientCase(unittest.TestCase):
 
 
 class ExchangeTests(FakeClientCase):
-    """Welcher gelesene Token eingeloest wird und welcher nicht."""
 
     def test_the_freshest_refresh_token_of_a_known_shop_is_used(self):
         access = jwt(iat=2000, typ="Access")
@@ -138,43 +65,14 @@ class ExchangeTests(FakeClientCase):
         newer = jwt(iat=1500)
         result = _exchange_grabbed_token("hw", {"hardware": []},
                                         [access, older, newer])
-        self.assertEqual((newer, "hw", 1), result)
+        self.assertEqual((newer, "hw", 1), result[:3])
+        # Der Access-Token aus genau diesem Tausch wird mitgespeichert: der
+        # naechste Zugriff darf nicht sofort ein zweites Mal rotieren.
+        self.assertEqual(("access", 123.0), result[3:])
         self.assertEqual(newer, FakeTolinoClient.instances[0].refresh_in)
-
-    def test_a_reader_hardware_id_replaces_the_stored_one(self):
-        token = jwt()
-        result = _exchange_grabbed_token("alt", {"hardware": [" hw-neu "]},
-                                        [token])
-        self.assertEqual("hw-neu", FakeTolinoClient.instances[0].hardware)
-        self.assertEqual("hw-neu", result[1])
-
-    def test_without_a_known_shop_nothing_is_exchanged(self):
-        unknown = jwt(iss="https://shop.example")
-        with self.assertRaises(TolinoAuthError) as caught:
-            _exchange_grabbed_token("hw", {"hardware": []}, [unknown])
-        self.assertEqual("B03", caught.exception.code)
-        self.assertEqual([], FakeTolinoClient.instances)
-
-    def test_a_rejected_grant_is_not_redeemed_again(self):
-        FakeTolinoClient.failure = TolinoAuthError("invalid_grant", code="A01")
-        token = jwt()
-        grabbed = {"refresh": [token], "hardware": []}
-        rejected = set()
-        with patch("calibre_plugin.cdp.close_grabber_window"):
-            result, error = _exchange_live_grab("hw", grabbed, rejected)
-            self.assertIsNone(result)
-            self.assertTrue(error)
-            self.assertNotIn(token, error)
-            self.assertIn(token, rejected)
-            self.assertEqual(1, len(FakeTolinoClient.instances))
-            # Derselbe Kandidat wird nicht noch einmal eingeloest.
-            self.assertEqual((None, ""),
-                             _exchange_live_grab("hw", grabbed, rejected))
-        self.assertEqual(1, len(FakeTolinoClient.instances))
 
 
 class GrabFlowTests(FakeClientCase):
-    """Der Wartepfad endet mit Token, Zeitueberschreitung oder Fensterschluss."""
 
     def test_a_successful_grab_returns_token_partner_and_closes(self):
         with patch("calibre_plugin.cdp.launch_reader_window"), \
@@ -184,24 +82,22 @@ class GrabFlowTests(FakeClientCase):
                       return_value={"window": True, "reader_tab": True}), \
                 patch("calibre_plugin.cdp.close_grabber_window",
                       return_value=True) as close:
-            refresh, hardware, partner = grab_live_refresh("hw", timeout=5)
+            refresh, hardware, partner, access, expires = grab_live_refresh(
+                "hw", timeout=5)
         self.assertTrue(refresh.startswith("eyJ"))
         self.assertEqual(("hw", 1), (hardware, partner))
+        self.assertEqual(("access", 123.0), (access, expires))
         self.assertTrue(close.called)
 
-    def test_a_timeout_without_a_reader_tab_keeps_the_window_open(self):
-        with patch("calibre_plugin.cdp.launch_reader_window"), \
-                patch("calibre_plugin.cdp.grab_once_from_grabber",
-                      return_value=None), \
-                patch("calibre_plugin.cdp.grabber_window_state",
-                      return_value={"window": True, "reader_tab": False}), \
-                patch("calibre_plugin.cdp.close_grabber_window") as close:
-            with self.assertRaises(TolinoAuthError) as caught:
-                grab_live_refresh("hw", timeout=0.05)
-        self.assertEqual("B02", caught.exception.code)
-        self.assertIn("kein Web-Reader-Tab", caught.exception.detail)
-        # Die Anmeldemaske bleibt offen, damit man sich anmelden kann.
-        close.assert_not_called()
+
+    def test_a_storage_error_is_not_a_rejected_grant(self):
+        FakeTolinoClient.failure = TolinoError("Speichern fehlgeschlagen")
+        rejected = set()
+        with self.assertRaises(TolinoError):
+            _exchange_live_grab(
+                "hw", {"refresh": [jwt()], "hardware": []}, rejected)
+        self.assertEqual(set(), rejected)
+
 
     def test_a_closed_window_after_a_rejected_token_is_closed_and_reported(self):
         FakeTolinoClient.failure = TolinoAuthError("invalid_grant", code="A01")

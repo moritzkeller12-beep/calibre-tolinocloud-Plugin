@@ -1,21 +1,17 @@
 """Tolino shops and their stable partner-ID mappings."""
 from urllib.parse import urlsplit
 
+from .errors import TolinoAuthError
 from .jwt import payload
 
 WEBREADER_URL = "https://webreader.mytolino.com/library/"
-WEBREADER_TOKEN_HEADERS = {
-    "Origin": "https://webreader.mytolino.com",
-    "Referer": "https://webreader.mytolino.com/",
-}
+WEBREADER_TOKEN_HEADERS = {'Origin': 'https://webreader.mytolino.com', 'Referer': 'https://webreader.mytolino.com/'}
 
 WEBREADER_CLIENT_TYPE = "TOLINO_WEBREADER"
 WEBREADER_CLIENT_VERSION = "5.2.0"
 
 def _shop(name, reseller_id, token_url, client_id="webreader"):
-    """Ein Buchhaendler-Datensatz; "reseller_id" ist Tolinos eigene Kennung."""
-    return {"name": name, "reseller_id": reseller_id,
-            "client_id": client_id, "token_url": token_url}
+    return {'name': name, 'reseller_id': reseller_id, 'client_id': client_id, 'token_url': token_url}
 
 
 PARTNERS = {
@@ -39,10 +35,8 @@ PARTNERS = {
 
 
 def _host(value):
-    """Host aus einer URL oder einem blossen Hostnamen, ohne ``www.``."""
     text = str(value or "").strip()
-    return (urlsplit(text if "//" in text else "//" + text).hostname
-            or "").casefold().removeprefix("www.")
+    return (urlsplit(text if '//' in text else '//' + text).hostname or '').casefold().removeprefix('www.')
 
 
 def partner_from_token(token):
@@ -56,11 +50,16 @@ def partner_from_token(token):
         host = _host((payload(token) or {}).get("iss"))
     except ValueError:
         return None
-    return next((partner_id for partner_id, values in PARTNERS.items()
-                 if host and _host(values["token_url"]) == host), None)
+    return next((partner_id for partner_id, values in PARTNERS.items() if host and _host(values['token_url']) == host), None)
 
 
 # Gemeinsame Meldung für Browser-Anmeldung und Handeingabe (Code B03).
 UNKNOWN_SHOP = ("Im Zugang ist kein Buchhändler erkennbar. Bitte in den "
                 "Einstellungen den Buchhändler wählen und den Zugang von Hand "
-                "eintragen. ")
+                "eintragen.")
+
+
+def unknown_shop_error(suffix=""):
+    """B03-Fehler für Browser-Anmeldung und Handeingabe an einer Stelle."""
+    message = UNKNOWN_SHOP + (" " + suffix if suffix else "")
+    return TolinoAuthError(message, code="B03")

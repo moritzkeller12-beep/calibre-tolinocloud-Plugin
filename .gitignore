@@ -5,7 +5,7 @@ __pycache__/
 .test-deps/
 
 # Live tests need real tolino credentials: keep them local only
-calibre_plugin/tests/live_tests.py
+calibre_plugin/tests/live_*.py
 
 # Editors and OS metadata
 .idea

@@ -13,38 +13,28 @@ HARDWARE_VALUE_KEYS = ("hardware_id", "hardwareId", "device_id", "deviceId")
 
 
 def _jwt_shaped(text):
-    """True when the text itself looks like a JWT (three base64url parts)."""
     text = str(text or "")
     parts = text.split(".")
-    if len(parts) != 3 or len(text) < 80:
-        return False
-    return all(part and re.fullmatch(r"[A-Za-z0-9_\-]+", part)
-               for part in parts)
+    if len(parts) != 3 or len(text) < 80: return False
+    return all((part and re.fullmatch('[A-Za-z0-9_\\-]+', part) for part in parts))
 
 
 def _candidate_age_note(candidates):
-    """Return a redacted age/shape note for candidate error messages."""
     tokens = list(candidates or ())
-    issued = max((_refresh_token_iat(token) or 0 for token in tokens),
-                 default=0)
+    issued = max((_refresh_token_iat(token) or 0 for token in tokens), default=0)
     if issued:
-        return "Der gefundene Zugang war %d Sekunden alt." % max(
-            0, int(time.time() - issued))
-    if not tokens:
-        return ""
+        return 'Der gefundene Zugang war %d Sekunden alt.' % max(0, int(time.time() - issued))
+    if not tokens: return ""
     # Ohne iat nur die Struktur nennen -- nie den Wert selbst.
     text = str(tokens[0] or "")
     parts = text.split(".")
-    shape = "%d %s, %d Zeichen" % (
-        len(parts), "Teil" if len(parts) == 1 else "Teile", len(text))
+    shape = '%d %s, %d Zeichen' % (len(parts), 'Teil' if len(parts) == 1 else 'Teile', len(text))
     if len(parts) == 3:
-        shape += (", Payload ohne iat" if payload(text)
-                  else ", Payload unlesbar")
+        shape += ', Payload ohne iat' if payload(text) else ', Payload unlesbar'
     return "Alter des gefundenen Zugangs unbekannt (%s)" % shape
 
 
 def _filter_live_candidates(candidates, max_age_seconds=1800):
-    """Keep only JWT candidates issued within the last minutes."""
     now = time.time()
     kept = []
     for token in candidates or ():
@@ -55,49 +45,39 @@ def _filter_live_candidates(candidates, max_age_seconds=1800):
 
 
 def _decrypt_reader_blob(value):
-    """Plaintext of a CryptoJS "Salted__" reader blob ("" when none)."""
     text = str(value or "")
-    if not text or not text.lstrip().startswith("U2FsdGVk"):
-        return ""
+    if not text or not text.lstrip().startswith("U2FsdGVk"): return ""
     return cryptojs_decrypt(text).strip()
 
 
 def _json_field_text(value, names):
-    """First non-empty string field from a JSON object; '' when none."""
     try:
         parsed = json.loads(value)
     except ValueError:
         return ""
-    if not isinstance(parsed, dict):
-        return ""
+    if not isinstance(parsed, dict): return ""
     for name in names:
         nested = parsed.get(name)
-        if isinstance(nested, str) and nested.strip():
-            return nested.strip()
+        if isinstance(nested, str) and nested.strip(): return nested.strip()
     return ""
 
 
 def _hardware_from_reader_blob(value):
-    """hardwareId from a decrypted userInfos blob; '' when there is none."""
     plain = _decrypt_reader_blob(value)
     return _json_field_text(plain, HARDWARE_VALUE_KEYS) if plain else ""
 
 
 def _unwrap_refresh_candidate(token, max_depth=3):
-    """Recover the JWT behind an encrypted, undatable candidate."""
     text = str(token or "")
-    if not text or _jwt_shaped(text):
-        return text
+    if not text or _jwt_shaped(text): return text
     current = text
     for _depth in range(max_depth):
         plain = _decrypt_reader_blob(current)
-        if not plain:
-            break
+        if not plain: break
         if plain.startswith("{"):
             # Nur ein Refresh-Feld zaehlt; ein anderes JSON-Feld bleibt Text.
             plain = _json_field_text(plain, ("refresh",) + TOKEN_VALUE_KEYS)
-        if _jwt_shaped(plain):
-            return plain
+        if _jwt_shaped(plain): return plain
         if plain.startswith("U2FsdGVk"):
             current = plain
             continue
@@ -109,15 +89,7 @@ def _unwrap_refresh_candidate(token, max_depth=3):
 
 
 def _normalize_live_grab(grabbed):
-    """Unwrap the refresh candidates of ONE grab result.
-
-    Fehlt PyCryptodome, ist nur ein verschlüsselter Kandidat unlesbar.
-    Ein daneben gefundener Klartext-Token bleibt brauchbar; die
-    Hardware-ID ist ohnehin optional. Der Fehler wird deshalb erst
-    gemeldet, wenn kein lesbarer Refresh-Kandidat übrig bleibt.
-    """
-    if not isinstance(grabbed, dict):
-        return grabbed
+    if not isinstance(grabbed, dict): return grabbed
     refresh = []
     decrypt_error = None
     for token in grabbed.get("refresh") or ():
@@ -128,8 +100,7 @@ def _normalize_live_grab(grabbed):
             continue
         if unwrapped and unwrapped not in refresh:
             refresh.append(unwrapped)
-    if decrypt_error is not None and not refresh:
-        raise decrypt_error
+    if decrypt_error is not None and not refresh: raise decrypt_error
     hardware = []
     for value in grabbed.get("hardware") or ():
         value = str(value or "").strip()
@@ -141,6 +112,5 @@ def _normalize_live_grab(grabbed):
                 continue
         if value and value not in hardware:
             hardware.append(value)
-    if grabbed.get("refresh") == refresh and grabbed.get("hardware") == hardware:
-        return grabbed
+    if grabbed.get("refresh") == refresh and grabbed.get("hardware") == hardware: return grabbed
     return dict(grabbed, refresh=refresh, hardware=hardware)

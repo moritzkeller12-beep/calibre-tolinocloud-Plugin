@@ -2,9 +2,9 @@
 from qt.core import QObject, pyqtSignal
 from .browser_login import LOGIN_TIMEOUT, grab_live_refresh
 from .config import save_credentials
-from .errors import SETTINGS_WRITE_DETAIL, TolinoAuthError
+from .errors import SETTINGS_WRITE_DETAIL, TolinoError
 from .token_vault import check_stored_login
-from .tolino import RELOGIN, report_error
+from .tolino import report_error
 
 
 class BrowserLoginWorker(QObject):
@@ -15,21 +15,28 @@ class BrowserLoginWorker(QObject):
 
     def __init__(self, account_name, hardware):
         QObject.__init__(self)
-        self.account_name = account_name
-        self.hardware = hardware
+        self.account_name, self.hardware = account_name, hardware
 
     def run(self):
         try:
-            refresh, hardware, partner_id = grab_live_refresh(
+            (refresh, hardware, partner_id, access,
+             expires_at) = grab_live_refresh(
                 self.hardware, timeout=LOGIN_TIMEOUT,
                 progress=self.progress.emit)
             # Vor dem Signal speichern: das Dashboard darf vorher schliessen,
             # ohne dass der Single-Use-Token verloren geht; ``False`` = Fehler.
-            if save_credentials(self.account_name, refresh, hardware,
-                                partner_id) is False:
-                raise TolinoAuthError(
-                    "Die Anmeldung konnte nicht gespeichert werden. " + RELOGIN,
-                    code="A01",
+            try:
+                stored = save_credentials(self.account_name, refresh, hardware, partner_id, access, expires_at)
+            except OSError:
+                # Ein E/A-Fehler ist derselbe Fall wie ``False``: kein roher
+                # OSError im Anmeldefenster.
+                stored = False
+            if stored is False:
+                # Ein lokaler Persistenzfehler ist keine abgelehnte
+                # Anmeldung; die Oberfläche soll die Ursache nennen.
+                raise TolinoError(
+                    "Die Anmeldung konnte nicht gespeichert werden.",
+                    short="Die Anmeldung konnte nicht gespeichert werden.",
                     detail=SETTINGS_WRITE_DETAIL)
         except Exception as exc:
             self.failed.emit(exc)
@@ -42,6 +49,7 @@ class SessionCheckWorker(QObject):
     valid = pyqtSignal()
     invalid = pyqtSignal(str)
     busy = pyqtSignal(str)
+    error = pyqtSignal(str)
 
     def __init__(self, context):
         QObject.__init__(self)
@@ -51,12 +59,13 @@ class SessionCheckWorker(QObject):
         try:
             status, detail = check_stored_login(self.context.account_name)
         except Exception as exc:
-            self.invalid.emit(report_error(
-                exc, "Zugangsprüfung", self.context.secrets()))
+            self.error.emit(report_error(exc, 'Zugangsprüfung', self.context.secrets()))
             return
         if status == "valid":
             self.valid.emit()
         elif status == "busy":
             self.busy.emit(detail)
-        else:
+        elif status == "invalid":
             self.invalid.emit(detail)
+        else:
+            self.error.emit(detail)

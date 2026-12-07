@@ -34,8 +34,9 @@ RUNNER = """
 import sys
 sys.path.insert(0, {root!r})
 from calibre_plugins.tolino_cloud_sync.token_vault import TOKEN_VAULT
-rotated = TOKEN_VAULT.keepalive_refresh(only_due=True)
-print("tolino: %d Konto/Konten erneuert" % rotated)
+rotated, failed = TOKEN_VAULT.keepalive_refresh(only_due=True)
+print("tolino: %d Konto/Konten erneuert, %d fehlgeschlagen" % (rotated, failed))
+sys.exit(1 if failed else 0)
 """
 
 

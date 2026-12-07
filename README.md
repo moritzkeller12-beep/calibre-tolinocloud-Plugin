@@ -2,15 +2,17 @@
 
 Synchronisiert Bücher, Metadaten, Lesestatus und Fortschritt zwischen Calibre und der tolino Cloud.
 
-Aktuelle Version: **0.1.09** (Details im [CHANGELOG](CHANGELOG.md)).
+Aktuelle Version: **0.1.10** (Details im [CHANGELOG](CHANGELOG.md)).
 
 ## Installation
 
-1. [Plugin-ZIP für 0.1.09 herunterladen](https://github.com/moritzkeller12-beep/calibre-tolinocloud-Plugin/raw/0.1.09/tolino_cloud_sync.zip).
+1. [Plugin-ZIP für 0.1.10 herunterladen](https://github.com/moritzkeller12-beep/calibre-tolinocloud-Plugin/raw/0.1.10/tolino_cloud_sync.zip).
 2. In Calibre: **Einstellungen → Plugins → Plugin aus Datei laden** und die ZIP auswählen.
 3. Calibre neu starten.
 
-Voraussetzung: Calibre 6 oder neuer. Die automatische Anmeldung benötigt Chrome, Chromium, Brave oder Edge; verschlüsselte Web-Reader-Tokens zusätzlich PyCryptodome.
+Voraussetzung: Calibre 6 oder neuer. Die automatische Anmeldung benötigt
+einen Chromium-Browser (Chrome, Chromium, Brave, Edge, Vivaldi oder Opera);
+verschlüsselte Web-Reader-Tokens zusätzlich PyCryptodome.
 
 ## Benutzung
 
@@ -18,9 +20,12 @@ Plugin öffnen und **Bei tolino anmelden**. Ohne Browser lassen sich Zugangstoke
 
 Die Calibre-Spalten (`#tolino_id`, `#tolino_read`, `#tolino_progress`, `#tolino_ignore`) sind optional; in **Einstellungen …** legt jeder Knopf nur seine eigene Spalte an – danach Calibre neu starten.
 
+Beim Öffnen vergleicht das Plugin automatisch die installierte Version mit dem Stand auf GitHub (`main`) und zeigt das Ergebnis unter «Schliessen»: «Plugin aktuell 0.1.10», «Vorabversion 0.1.10» oder «Update auf 0.1.11 verfügbar». Die Prüfung läuft im Hintergrund und ändert nichts; die neue ZIP lässt sich wie oben beschrieben installieren.
+
 Ohne geöffnetes Calibre erneuert `python3 tools/token_refresh.py` fällige Konten; `--help` nennt die Optionen.
 
-Fehlermeldungen enthalten einen Code; die Abhilfe steht in der [Fehlercodeliste](docs/fehlercodes.md).
+Fehler aus dem tolino-Zugriff enthalten einen Code; die Abhilfe steht in der
+[Fehlercodeliste](docs/fehlercodes.md).
 
 ## Entwicklung
 

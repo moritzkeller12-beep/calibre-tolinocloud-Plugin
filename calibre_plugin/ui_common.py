@@ -4,19 +4,13 @@ Qt-Namen importiert jedes UI-Modul direkt aus `qt.core`; hier liegt nur,
 was mehrere Module teilen. Ein Qt-Stub in den Tests greift damit an
 derselben Stelle wie der Produktivcode.
 """
+import contextlib
 import functools
-import re
 
 from qt.core import QObject, QThread, pyqtSignal
-from .tolino import TolinoError
 
 
 def _widget_deleted(widget):
-    """True nur fuer ein von Qt bereits zerstoertes Widget.
-
-    ``sip`` kommt über ``qt.core``; ohne Qt-Bindings bleibt die Prüfung
-    aus, statt einen Importfehler zu riskieren.
-    """
     try:
         from qt.core import sip
     except ImportError:
@@ -38,13 +32,11 @@ def gui_guard(function):
     @functools.wraps(function)
     def guarded(*args, **kwargs):
         target = args[0] if args else None
-        if target is not None and _widget_deleted(target):
-            return None
+        if target is not None and _widget_deleted(target): return None
         try:
             return function(*args, **kwargs)
         except RuntimeError:
-            if target is not None and _widget_deleted(target):
-                return None
+            if target is not None and _widget_deleted(target): return None
             raise
     return guarded
 
@@ -64,6 +56,23 @@ OP_SUCCEEDED = "succeeded"
 OP_SKIPPED = "skipped"
 OP_FAILED = "failed"
 OP_NOT_STARTED = "not_started"
+
+# Ergebniszahlen eines Laufs: Schlüssel, sichtbare Beschriftung und ob der
+# Schlüssel eine erfolgreich übertragene Aktion zählt. Worker, Bericht und
+# Fehlerüberschrift lesen dieselbe Tabelle.
+OUTCOME_FIELDS = (
+    ("uploaded", "hochgeladen", True, "upload"),
+    ("metadata", "Metadaten", True, "metadata"),
+    ("read_marked", "als gelesen markiert", True, "read"),
+    ("read_unmarked", "als ungelesen markiert", True, "unread"),
+    ("collections", "Sammlungen", True, "collection"),
+    ("deleted", "gelöscht", True, "delete"),
+    ("skipped", "übersprungen", False, None),
+    ("failed", "Fehler", False, None),
+)
+OUTCOME_ZERO = tuple(((key, 0) for key, _label, _success, _kind in OUTCOME_FIELDS))
+SUCCEEDED_OUTCOME_KEYS = tuple((key for key, _label, success, _kind in OUTCOME_FIELDS if success))
+OUTCOME_BY_KIND = {kind: key for key, _label, _success, kind in OUTCOME_FIELDS if kind}
 
 # Threads und Worker bleiben bis zum finished-Signal referenziert: `closeEvent`
 # gibt seine Referenzen ab, waehrend eine `run()`-Methode noch laeuft.
@@ -124,11 +133,6 @@ def start_call(dialog, call, on_done, on_failed):
 
 
 def _discard_item(collection, item):
-    """Remove `item` by identity; a repeated signal must not raise.
-
-    Identitaet statt `==`: ein bereits von Qt zerstoertes QObject vertraegt
-    keinen Vergleich mehr, `list.remove` wuerde hier also werfen.
-    """
     for index, kept in enumerate(collection):
         if kept is item:
             del collection[index]
@@ -136,107 +140,82 @@ def _discard_item(collection, item):
 
 
 def _retain(collection, item, finished):
-    """Keep `item` referenced until the signal `finished` fires."""
     if not any(kept is item for kept in collection):
         collection.append(item)
         finished.connect(lambda: _discard_item(collection, item))
 
 
 def _stop_thread(thread, timeout_ms=3000):
-    """Request a stop and wait at most `timeout_ms`; detach on timeout."""
-    if thread is None:
-        return True
-    try:
+    if thread is None: return True
+    with contextlib.suppress(RuntimeError):
         thread.quit()
-    except Exception:
-        pass
     try:
         finished = bool(thread.wait(timeout_ms))
-    except Exception:
+    except RuntimeError:
         finished = False
     if not finished:
-        try:
+        with contextlib.suppress(RuntimeError):
             thread.setParent(None)
-        except Exception:
-            pass
         _retain(_THREADS, thread, thread.finished)
-        try:
+        with contextlib.suppress(RuntimeError):
             if thread.isFinished():
                 _discard_item(_THREADS, thread)
-        except Exception:
-            pass
     return finished
 
 
 def _active_work_thread(dialog):
-    """Gibt es einen laufenden Sync-/Vorbereitungs-Thread?"""
-    return any(getattr(dialog, name, None) is not None
-               for name in ("thread", "prepare_thread", "snapshot_thread"))
-
-
-def _dialog_busy(dialog):
-    """Läuft Sync, Vorbereitung oder Anmeldung? (ohne Qt-Abhängigkeit)"""
-    login = getattr(dialog, "login_thread", None)
-    return (_active_work_thread(dialog)
-            or (login is not None and login.isRunning()))
+    return any((getattr(dialog, name, None) is not None for name in ('thread', 'prepare_thread', 'snapshot_thread')))
 
 
 def _set_enabled(owner, names, enabled):
-    """Widgets sperren/freigeben -- nur vorhandene Widgets."""
     for name in names:
         setter = getattr(getattr(owner, name, None), "setEnabled", None)
-        if setter is None:
-            continue
+        if setter is None: continue
         setter(enabled)
 
 
 def _apply_busy(dialog, busy):
-    """Disable sync controls while keeping the account switch available.
-
-    Während Vergleich oder Sync darf das angezeigte Konto gewechselt werden;
-    die laufende Aktion bleibt über RunContext an ihr Startkonto gebunden.
-    Eine laufende Anmeldeprüfung blockiert den Wechsel dagegen weiterhin.
-    """
     switchable = _active_work_thread(dialog)
     _set_enabled(dialog, ("account_new", "account_remove", "partner",
-                          "login_button", "settings_button", "hardware",
-                          "refresh", "formats"), not busy)
+                          "login_button", "settings_button",
+                          "hardware", "refresh", "formats"), not busy)
     # Während Vergleich/Sync bleibt die Kontoauswahl bedienbar. Das gilt
     # auch dann, wenn `_apply_busy` vor dem Setzen des Threads läuft.
-    _set_enabled(dialog, ("account_quick", "account_select"),
-                 not busy or switchable)
+    _set_enabled(dialog, ('account_quick', 'account_select'), not busy or switchable)
 
 
 LOGIN_NEXT_STEP = "Anmeldung erneut starten; Details stehen im Calibre-Log."
 
 
-def _login_failure_guidance(error):
-    """Titel für einen fehlgeschlagenen Browser-Login.
-
-    Der Titel ist der Kurztext der Exception -- die einzige Quelle für
-    Fehlertexte; der nächste Schritt ist für alle Ursachen derselbe.
-    """
-    title = error.short if isinstance(error, TolinoError) else ""
-    return str(title or "").strip() or "Anmeldung nicht abgeschlossen"
-
-
 def _failed_operations(outcome):
-    """Alle gescheiterten Schritte eines Laufs in ihrer Reihenfolge."""
-    return [item for item in (outcome.get("operations") or ())
-            if isinstance(item, dict) and item.get("status") == OP_FAILED]
+    return [item for item in outcome.get('operations') or () if isinstance(item, dict) and item.get('status') == OP_FAILED]
+
+
+def _skip_followups(outcome):
+    """Übersprungene Folgeschritte eines bereits gemeldeten Fehlers.
+
+    Ein fehlgeschlagener Upload lässt seinen Metadatenschritt aus; dessen
+    «übersprungen» ist keine zweite Störung, sondern die Folge des Fehlers,
+    der im Bericht schon einzeln steht.
+    """
+    if not _failed_operations(outcome):
+        return 0
+    return sum(1 for item in outcome.get('operations') or ()
+               if isinstance(item, dict)
+               and item.get('status') == OP_SKIPPED
+               and 'upload fehlgeschlagen' in str(
+                   item.get('reason') or '').casefold())
 
 
 def sync_result_text(outcome, prefix="Fertig"):
     """Kurzbilanz der erfolgreich übertragenen Aktionen."""
     outcome = outcome if isinstance(outcome, dict) else {}
+    followups = _skip_followups(outcome)
     parts = []
-    labels = (("uploaded", "hochgeladen"), ("metadata", "Metadaten"),
-              ("read_marked", "als gelesen markiert"),
-              ("read_unmarked", "als ungelesen markiert"),
-              ("collections", "Sammlungen"), ("deleted", "gelöscht"),
-              ("skipped", "übersprungen"), ("failed", "Fehler"))
-    for key, label in labels:
+    for key, label, _success, _kind in OUTCOME_FIELDS:
         count = int(outcome.get(key) or 0)
+        if key == "skipped" and followups:
+            count = max(0, count - followups)
         if count:
             parts.append("%d %s" % (count, label))
     text = ", ".join(parts)
@@ -246,36 +225,14 @@ def sync_result_text(outcome, prefix="Fertig"):
     # muss der Bericht sagen, WELCHE Schritte es getroffen hat.
     failed = _failed_operations(outcome)
     if failed:
-        lines = [_operation_line(item) for item in failed[:5]]
-        if len(failed) > 5:
-            lines.append("- … und %d weitere" % (len(failed) - 5))
-        text += "\n\nNicht abgeschlossen:\n" + "\n".join(lines)
+        text += "\n\nNicht abgeschlossen:\n" + "\n".join([_operation_line(item) for item in failed[:5]] + (["- … und %d weitere" % (len(failed) - 5)] if len(failed) > 5 else []))
     return text
 
 
 def _operation_line(item):
-    """Eine Zeile je gescheitertem Schritt -- Name und kurzer Grund."""
     item = item if isinstance(item, dict) else {}
-    # `error` ist immer der bereits bereinigte Text aus sanitize_error().
+    # `error` ist immer der bereits bereinigte Text aus sanitize_error();
+    # den Fehlercode ergänzt der Producer (`_fail` im Worker), nicht diese
+    # Anzeige -- sonst stünde er bei manchen Texten zweimal da.
     detail = str(item.get("error") or "")
-    code_match = re.search(r"\(Code ([A-Z][0-9]{2})\)", detail)
-    if code_match and code_match.group(1) not in detail[-16:]:
-        detail += " (Code %s)" % code_match.group(1)
-    return "- %s%s" % (item.get("label") or "Schritt",
-                       (": " + detail) if detail else "")
-
-
-def sync_result_detail(outcome):
-    """Komplette Liste der gescheiterten Schritte fuer den Detailtext.
-
-    Der sichtbare Text nennt hoechstens fuenf (sonst wird der Dialog
-    unlesbar); bei mehr als fuenf Fehlern steht hier jeder einzelne Schritt
-    mit Titel und Grund. Leer heisst: kein Detailtext noetig.
-    """
-    outcome = outcome if isinstance(outcome, dict) else {}
-    failed = _failed_operations(outcome)
-    if len(failed) <= 5:
-        return ""
-    return "\n".join(_operation_line(item) for item in failed)
-
-
+    return '- %s%s' % (item.get('label') or 'Schritt', ': ' + detail if detail else '')
