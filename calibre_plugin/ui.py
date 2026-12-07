@@ -40,10 +40,22 @@ class TolinoSyncAction(InterfaceAction):
 
     def show_dashboard(self):
         from .ui_dashboard import SyncDashboard
-        dialog = SyncDashboard(self.gui)
+        from .tolino import log_info, log_warning
+        # Eine Zeile pro Weg: damit laesst sich Oeffnen und Schliessen im
+        # Log eines echten Calibre-Laufs belegen (INST-2).
+        log_info('tolino Cloud Sync: Dashboard wird geoeffnet.')
+        try:
+            dialog = SyncDashboard(self.gui)
+        except Exception as exc:
+            log_warning('tolino Cloud Sync: Dashboard konnte nicht geoeffnet werden: %s' % exc)
+            raise
         try:
             dialog.exec()
+        except Exception as exc:
+            log_warning('tolino Cloud Sync: Dashboard-Fehler: %s' % exc)
+            raise
         finally:
+            log_info('tolino Cloud Sync: Dashboard geschlossen.')
             # Sonst bleibt der Dialog samt Widgets als Kind bestehen.
             dialog.deleteLater()
 
