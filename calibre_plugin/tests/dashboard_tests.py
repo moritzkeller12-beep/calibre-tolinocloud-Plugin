@@ -190,15 +190,22 @@ class FakeField:
 
 class SettingsSaveTests(OrchestrationCase):
 
+    def _account_combo(self, index=1, fail_set=False):
+        combo = types.SimpleNamespace(
+            signals=[], index=index,
+            blockSignals=lambda value: combo.signals.append(value),
+            findData=lambda value: 0 if value == "A" else -1)
+        if fail_set:
+            combo.setCurrentIndex = lambda _index: (_ for _ in ()).throw(
+                RuntimeError("Auswahl nicht verfügbar"))
+        else:
+            combo.setCurrentIndex = lambda value: setattr(combo, "index", value)
+        return combo
 
     def test_a_failed_settings_save_does_not_switch_the_account(self):
         config.save_account("A", {"refresh_token": "tok-A"}, active="A")
         config.save_account("B", {"refresh_token": "tok-B"})
-        combo = types.SimpleNamespace(
-            signals=[], index=1,
-            blockSignals=lambda value: combo.signals.append(value),
-            findData=lambda value: 0 if value == "A" else -1,
-            setCurrentIndex=lambda index: setattr(combo, "index", index))
+        combo = self._account_combo()
         loaded = []
         dashboard = self.dashboard_for_save(
             account_name="A", account_names=["A", "B"], login_thread=None,
@@ -218,6 +225,52 @@ class SettingsSaveTests(OrchestrationCase):
         self.assertEqual(([True, False], 0), (combo.signals, combo.index))
         self.assertEqual([], loaded)
         self.assertEqual("A", config.settings()["active_account"])
+
+    def test_a_failed_reload_during_login_keeps_the_account_choice(self):
+        combo = self._account_combo()
+        loaded = []
+
+        def fail_load():
+            loaded.append(True)
+            # load_values hat die Auswahl bereits auf B gestellt.
+            combo.index = 1
+            raise RuntimeError("Anzeige nicht verfügbar")
+
+        dashboard = self.dashboard_for_save(
+            account_name="A", account_names=["A", "B"],
+            login_thread=types.SimpleNamespace(isRunning=lambda: True),
+            account_select=combo, account_quick=None,
+            load_values=fail_load)
+        with patch.object(self.ui.dashboard, "log_warning") as warning:
+            self.assertFalse(dashboard.switch_account("B"))
+        self.assertEqual("A", dashboard.account_name)
+        self.assertEqual([True], loaded)
+        self.assertEqual(([True, False], 0), (combo.signals, combo.index))
+        self.assertIn("Kontoansicht", warning.call_args[0][0])
+
+    def test_a_failed_restore_does_not_escape_switch_account(self):
+        combo = self._account_combo(fail_set=True)
+
+        def block_signals(value):
+            if value:
+                combo.signals.append(value)
+            else:
+                raise RuntimeError("Signale nicht freigegeben")
+
+        combo.blockSignals = block_signals
+        dashboard = self.dashboard_for_save(
+            account_name="A", account_names=["A", "B"],
+            login_thread=types.SimpleNamespace(isRunning=lambda: True),
+            account_select=combo, account_quick=None,
+            load_values=lambda: (_ for _ in ()).throw(
+                RuntimeError("Anzeige nicht verfügbar")))
+        with patch.object(self.ui.dashboard, "log_warning") as warning:
+            self.assertFalse(dashboard.switch_account("B"))
+        self.assertEqual("A", dashboard.account_name)
+        self.assertEqual(([True], 1), (combo.signals, combo.index))
+        messages = [call.args[0] for call in warning.call_args_list]
+        self.assertTrue(any("Kontoansicht" in message for message in messages))
+        self.assertTrue(any("Kontoauswahl" in message for message in messages))
 
     def dashboard_for_save(self, **attrs):
         dashboard = types.SimpleNamespace(**attrs)

@@ -101,8 +101,13 @@ class SyncDashboard(DashboardParts, QDialog):
             try:
                 widget.blockSignals(True)
                 widget.setCurrentIndex(max(0, widget.findData(self.account_name)))
+            except Exception as exc:
+                log_warning('Kontoauswahl konnte nicht zurückgesetzt werden: %s' % sanitize_error(exc))
             finally:
-                widget.blockSignals(False)
+                try:
+                    widget.blockSignals(False)
+                except Exception:
+                    pass
 
     def switch_account(self, name):
         """Konto wechseln – erst sichern, dann das neue laden.
@@ -123,8 +128,9 @@ class SyncDashboard(DashboardParts, QDialog):
         if login is not None and login.isRunning():
             try:
                 self.load_values()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_warning('Kontoansicht konnte nicht neu geladen werden: %s' % sanitize_error(exc))
+                self._restore_account_choice()
             return False
         if not self._save_settings():
             # Ein nicht gesicherter Stand darf keinen Kontowechsel auslösen:

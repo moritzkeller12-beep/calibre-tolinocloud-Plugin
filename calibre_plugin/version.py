@@ -15,7 +15,7 @@ TIMEOUT = 10
 
 
 def version_text(version=PLUGIN_VERSION):
-    """Version als «0.1.09» -- dieselbe Schreibweise wie README/CHANGELOG."""
+    """Version als «0.1.10» -- dieselbe Schreibweise wie README/CHANGELOG."""
     return "%d.%d.%02d" % tuple(version)
 
 
