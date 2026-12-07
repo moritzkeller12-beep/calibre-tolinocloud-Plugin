@@ -301,7 +301,10 @@ def check_stored_login(account_name, partner_id=None, lock_timeout=5):
     denn ein neuer Login würde das Problem nicht beheben.
     """
     try:
-        TOKEN_VAULT.login(account_name, partner_id, lock_timeout)
+        client = TOKEN_VAULT.login(account_name, partner_id, lock_timeout)
+        # Ein echter Serverkontakt: nur so faellt ein widerrufener Zugang
+        # auf, dessen Access-Token lokal noch als gueltig gilt.
+        client.probe_session()
         return "valid", ""
     except Exception as exc:
         if _lock_busy(exc): return "busy", ""

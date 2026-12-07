@@ -711,6 +711,16 @@ class TolinoClient:
             raise _n02('tolino hat das Metadaten-Update nicht bestaetigt.', 'tolino hat die Metadaten nicht übernommen.')
         return verified_metadata
 
+    def probe_session(self):
+        """Echter Serverkontakt fuer die Anmelde-Pruefung.
+
+        ``login()`` vertraut einem lokal noch nicht abgelaufenen
+        Access-Token; ohne diesen Aufruf meldet die Pruefung «gueltig»,
+        obwohl der Zugang laengst widerrufen ist.
+        """
+        self.inventory()
+        return True
+
     def fetch_hardware_id(self):
         """Return the most recently used hardware ID registered for the account."""
         payload = {

@@ -163,6 +163,13 @@ class SyncDashboard(DashboardParts, QDialog):
 
     def remove_account(self):
         if len(self.account_names) <= 1:
+            # Stiller Rücklauf sähe wie ein kaputter Knopf aus: sagen, warum
+            # das letzte Konto bleibt.
+            info_dialog(
+                self, "Konto bleibt",
+                "Mindestens ein Konto muss bleiben. Lege zuerst ein weiteres "
+                "Konto an, wenn du dieses entfernen willst.",
+                show=True, show_copy_button=False)
             return
         name = self.account_name
         text = ("Konto «%s» entfernen? Anmeldung und Sync-Stand dieses Kontos "

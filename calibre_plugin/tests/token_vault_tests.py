@@ -102,6 +102,23 @@ class LoginTests(VaultCase):
 
 class LockTests(VaultCase):
 
+    def test_a_revoked_access_token_needs_a_server_probe(self):
+        """Ein lokal noch gueltiger Access-Token beweist keinen Zugang.
+
+        Ohne Serverkontakt meldete «Anmeldung pruefen» «Angemeldet.» fuer
+        einen laengst widerrufenen Token.
+        """
+        from unittest.mock import patch
+
+        class Dead:
+            def probe_session(self):
+                raise TolinoAuthError("abgelehnt", code="A01")
+
+        config.save_account("A", {"refresh_token": "tok", "hardware_id": "hw"})
+        with patch.object(TOKEN_VAULT, "login", return_value=Dead()):
+            status, _message = check_stored_login("A")
+        self.assertEqual("invalid", status)
+
     def test_malformed_and_concurrent_rotations_are_errors_not_rejections(self):
         server = TokenServer(broken=True)
         config.save_account("A", {"refresh_token": "start",
