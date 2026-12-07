@@ -4,7 +4,7 @@ import re
 from collections import namedtuple
 from typing import NamedTuple
 
-from qt.core import (QCheckBox, QComboBox, QDialog, QEvent, QFileDialog,
+from qt.core import (QCheckBox, QComboBox, QDialog, QEvent, QFileDialog, QTimer,
                      QHBoxLayout, QHeaderView, QItemSelectionModel, QLabel,
                      QMenu, QMessageBox, QPushButton, QStyledItemDelegate,
                      QTableWidget, QTableWidgetItem, QVBoxLayout, Qt)
@@ -13,7 +13,7 @@ from .planning import plural
 from calibre.gui2 import error_dialog, info_dialog
 from .comparison import comparison_sort_key
 from .library import TOLINO_IGNORE_COLUMN
-from .tolino import log_warning, report_error, sanitize_error
+from .tolino import log_info, log_warning, report_error, sanitize_error
 
 
 def _selected_rows(table):
@@ -665,31 +665,69 @@ class InventoryDialog(QDialog):
         )
 
     def _rebuild_table(self, rows, resize_columns=False):
+        import os, time
+        _timing = os.environ.get("TOLINO_TIMING")
+        _started = time.perf_counter()
         self.table.setUpdatesEnabled(False)
         self._syncing_checks = True
         try:
             self.rows = list(rows)
             self.table.setRowCount(0)
             self.table.setRowCount(len(self.rows))
-            for row_index, row in enumerate(self.rows):
-                has_book = row.get("book_id") is not None
-                in_cloud = bool(row.get("tolino_id"))
-                self._build_action_items(row_index, row, has_book, in_cloud)
-                values = self._row_display_values(row, has_book, in_cloud)
-                for column, value in enumerate(
-                        values, len(self.ACTION_COLUMNS)):
-                    self.table.setItem(row_index, column, QTableWidgetItem(str(value or '')))
-            if resize_columns:
+            # Grosse Bibliotheken: erst die sichtbaren Zeilen fuellen, den
+            # Rest in Chunks nachziehen. Sonst wartet der Dialog Sekunden,
+            # bevor er ueberhaupt erscheint.
+            self._next_row = 0
+            self._fill_rows(min(len(self.rows), self.LAZY_INITIAL_ROWS))
+            if len(self.rows) > self.LAZY_INITIAL_ROWS:
+                QTimer.singleShot(0, self._fill_more_rows)
+            # Bei grossen Bibliotheken kostet das Vermessen jeder Zelle
+            # Sekunden; die festen Breiten aus _size_columns genuegen dort.
+            _items_done = time.perf_counter()
+            if resize_columns and len(self.rows) <= 300:
                 self.table.resizeColumnsToContents()
             self._size_columns()
             self._apply_technical_visibility()
             self._apply_group_filter()
+            if _timing:
+                log_info("TIMING Tabelle: %d Zeilen, Zellen %.3fs, gesamt %.3fs"
+                         % (len(self.rows), _items_done - _started,
+                            time.perf_counter() - _started))
         finally:
             # Auch ein Fehler beim Aufbau darf die Tabelle nicht dauerhaft
             # unsichtbar lassen (setUpdatesEnabled bleibt sonst aus).
             self._syncing_checks = False
             self.table.setUpdatesEnabled(True)
         self._update_summary()
+
+    LAZY_INITIAL_ROWS = 400
+    LAZY_CHUNK = 400
+
+    def _fill_rows(self, count):
+        end = min(len(self.rows), self._next_row + count)
+        for row_index in range(self._next_row, end):
+            row = self.rows[row_index]
+            has_book = row.get("book_id") is not None
+            in_cloud = bool(row.get("tolino_id"))
+            self._build_action_items(row_index, row, has_book, in_cloud)
+            values = self._row_display_values(row, has_book, in_cloud)
+            for column, value in enumerate(values, len(self.ACTION_COLUMNS)):
+                self.table.setItem(
+                    row_index, column, QTableWidgetItem(str(value or '')))
+        self._next_row = end
+
+    def _fill_more_rows(self):
+        if self._next_row >= len(self.rows): return
+        previous = self._syncing_checks
+        self.table.setUpdatesEnabled(False)
+        self._syncing_checks = True
+        try:
+            self._fill_rows(self.LAZY_CHUNK)
+        finally:
+            self._syncing_checks = previous
+            self.table.setUpdatesEnabled(True)
+        if self._next_row < len(self.rows):
+            QTimer.singleShot(0, self._fill_more_rows)
 
     def _size_columns(self):
         header = self.table.horizontalHeader()

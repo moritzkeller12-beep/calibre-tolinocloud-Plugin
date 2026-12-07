@@ -15,7 +15,7 @@ from .comparison import (compare_inventory, content_fingerprint,
                          reset_copy_state, store_reading_state)
 from .identifiers import display_title, state_entry, valid_book_uuid
 from .library import image_suffix
-from .tolino import TolinoApiError, TolinoAuthError, TolinoError, log_warning, report_error, sanitize_error
+from .tolino import TolinoApiError, TolinoAuthError, TolinoError, log_info, log_warning, report_error, sanitize_error
 
 
 class _CancellableWorker(QObject):
@@ -498,7 +498,12 @@ class LocalMetadataWorker(_CancellableWorker):
 
     def run(self):
         try:
+            import os, time
+            _t0 = time.perf_counter()
             metadata = local_metadata(self.database, self.context)
+            if os.environ.get("TOLINO_TIMING"):
+                log_info("TIMING Metadaten: %.3fs (%d Buecher)"
+                         % (time.perf_counter() - _t0, len(metadata)))
         except Exception as exc:
             self.failed.emit(CANCEL_MESSAGE if self.cancelled else report_error(exc, 'Bibliothek', self.context.secrets()))
             return
@@ -581,13 +586,23 @@ class PrepareWorker(_CancellableWorker):
         try:
             state, original_state = self._load_comparison_state()
             self.progress.emit("Verbinde mit tolino …")
+            import os, time
+            _timing = os.environ.get("TOLINO_TIMING")
+            _t0 = time.perf_counter()
             client = TOKEN_VAULT.login(self.account_name, lock_timeout=self.lock_timeout)
+            _t1 = time.perf_counter()
             if self._stop_requested(): return
             self.progress.emit("Lade Cloud-Bestand …")
             inventory, read_ids, read_known, progress_by_id, progress_known = self._load_inventory(client)
+            _t2 = time.perf_counter()
             if self._stop_requested(): return
             self.progress.emit("Vergleiche Bibliothek …")
             comparison = self._build_comparison(state, inventory, read_ids, progress_by_id)
+            _t3 = time.perf_counter()
+            if _timing:
+                from .tolino import log_info
+                log_info("TIMING Vorbereitung: login %.3fs, cloud %.3fs, vergleich %.3fs, gesamt %.3fs"
+                         % (_t1 - _t0, _t2 - _t1, _t3 - _t2, _t3 - _t0))
             if self._stop_requested(): return
             store_reading_state(state, comparison)
             if state != original_state:

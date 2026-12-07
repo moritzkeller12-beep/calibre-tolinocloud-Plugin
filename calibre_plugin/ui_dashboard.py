@@ -278,6 +278,9 @@ class SyncDashboard(DashboardParts, QDialog):
         if _active_work_thread(self):
             self.cancel_sync()
         else:
+            import os, time
+            if os.environ.get("TOLINO_TIMING"):
+                self._timing_click = time.perf_counter()
             self.start_sync()
 
     def update_status(self):
@@ -690,6 +693,9 @@ class SyncDashboard(DashboardParts, QDialog):
                    message + ' Es wurde nichts geändert.', 'Vorbereitung')
 
     def _confirm_comparison(self, comparison, client_factory, automatic):
+        import os, time
+        _timing = os.environ.get("TOLINO_TIMING")
+        _t0 = time.perf_counter()
         dialog = InventoryDialog(
             comparison, self,
             client_factory=client_factory,
@@ -701,6 +707,12 @@ class SyncDashboard(DashboardParts, QDialog):
                     getattr(self.gui, "current_db", None),
                     TOLINO_IGNORE_COLUMN),
             })
+        if _timing:
+            _clicked = getattr(self, "_timing_click", None)
+            log_info("TIMING Dialog: Bau %.3fs, ab Klick %.3fs, %d Zeilen"
+                     % (time.perf_counter() - _t0,
+                        (time.perf_counter() - _clicked) if _clicked else -1,
+                        len(comparison)))
         try:
             if dialog.exec() != QDialog.DialogCode.Accepted:
                 return None
