@@ -300,7 +300,12 @@ def upload_jobs(dialog, metadata, uploads):
             path = safe_format_path(dialog.gui.current_db, book_id, fmt)
             if not os.path.isfile(path): raise ValueError("Datei nicht gefunden: %s" % path)
         except ValueError as exc:
-            skipped_uploads.append('Buch %s (%s), Format %s: %s' % (book_id, title or 'ohne Titel', fmt, exc))
+            # Calibre meldet fehlende Dateien englisch; im Hinweisfenster
+            # soll der Grund auf Deutsch stehen.
+            reason = str(exc)
+            if 'Datei nicht gefunden' not in reason:
+                reason = 'keine Datei in Calibre gefunden'
+            skipped_uploads.append('Buch %s (%s), Format %s: %s' % (book_id, title or 'ohne Titel', fmt, reason))
             continue
         try:
             cover = cover_bytes(dialog.gui.current_db, book_id)
