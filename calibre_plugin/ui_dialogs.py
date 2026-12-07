@@ -13,7 +13,7 @@ from .planning import plural
 from calibre.gui2 import error_dialog, info_dialog
 from .comparison import comparison_sort_key
 from .library import TOLINO_IGNORE_COLUMN
-from .tolino import report_error
+from .tolino import log_warning, report_error, sanitize_error
 
 
 def _selected_rows(table):
@@ -882,7 +882,12 @@ class InventoryDialog(QDialog):
             with open(path, "wb") as handle:
                 handle.write(data)
         except OSError as exc:
-            message = report_error(exc, "Speichern")
+            # Der rohe Errno-Text ist englisch; im Fenster steht der Grund
+            # auf Deutsch, die technische Ursache bleibt im Calibre-Log.
+            log_warning("Speichern nach %r fehlgeschlagen: %s"
+                        % (path, sanitize_error(exc)))
+            message = ("Der Speicherort ist nicht beschreibbar. Bitte einen "
+                       "anderen Ordner wählen.")
             error_dialog(self, "Speichern fehlgeschlagen", message, show=True)
             return
         info_dialog(self, 'Buch gespeichert', 'Gespeichert unter: %s' % path, show=True, show_copy_button=False)
