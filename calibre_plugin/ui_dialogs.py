@@ -573,6 +573,7 @@ class InventoryDialog(QDialog):
         self.action_feedback.setText(feedback)
 
     def _set_row_choice(self, index, key, value, caps=None):
+        self._fill_remaining_rows()
         row = self.rows[index]
         caps = row_capabilities(row) if caps is None else caps
         if not caps.get(key): return False
@@ -716,16 +717,26 @@ class InventoryDialog(QDialog):
                     row_index, column, QTableWidgetItem(str(value or '')))
         self._next_row = end
 
-    def _fill_more_rows(self):
+    def _fill_remaining_rows(self):
+        """Vor Sammelaktionen alle Zeilen fuellen, damit keine Zelle fehlt."""
         if self._next_row >= len(self.rows): return
         previous = self._syncing_checks
         self.table.setUpdatesEnabled(False)
         self._syncing_checks = True
         try:
-            self._fill_rows(self.LAZY_CHUNK)
+            self._fill_rows(len(self.rows))
         finally:
             self._syncing_checks = previous
             self.table.setUpdatesEnabled(True)
+
+    def _fill_more_rows(self):
+        if self._next_row >= len(self.rows): return
+        try:
+            self._fill_rows(self.LAZY_CHUNK)
+        except RuntimeError:
+            # Der Dialog wurde waehrend des Nachfuellens geschlossen; die
+            # Tabelle ist dann bereits geloescht.
+            return
         if self._next_row < len(self.rows):
             QTimer.singleShot(0, self._fill_more_rows)
 
