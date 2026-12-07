@@ -291,7 +291,7 @@ def real_qt_stub():
     RecordingMessageBox.calls = []
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     try:
-        from PyQt6.QtCore import QEvent, QItemSelectionModel, Qt
+        from PyQt6.QtCore import QEvent, QItemSelectionModel, QTimer, Qt
         from PyQt6.QtWidgets import (
             QApplication, QCheckBox, QComboBox, QDialog, QFormLayout,
             QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
@@ -305,6 +305,7 @@ def real_qt_stub():
         "Qt": Qt,
         "QEvent": QEvent,
         "QItemSelectionModel": QItemSelectionModel,
+        "QTimer": QTimer,
         "QObject": _QtObject,
         "QThread": SyncThread,
         "pyqtSignal": SignalDescriptor,
