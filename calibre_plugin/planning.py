@@ -162,8 +162,9 @@ def plan_metadata_updates(metadata_by_id, state, uploads, only_book_ids):
     `metadata_update_fields` etwas zu schreiben hat. Ob die Cloud schon
     denselben Stand kennt, entscheidet der Vergleich (`meta_verified_fp`),
     nicht diese Planung. `only_book_ids` enthält die vom Nutzer ausgewählten
-    Bücher. Bücher, die ohnehin hochgeladen werden, werden NIE zusätzlich
-    gepatcht – der Upload trägt die Metadaten mit.
+    Bücher.     Bücher, die ohnehin hochgeladen werden, bekommen hier keinen Patch:
+    `SyncWorker._run_uploads` setzt Titel/Autor/ISBN direkt nach dem Upload,
+    weil tolino beim Hochladen nur den Dateinamen als Titel übernimmt.
 
     Returns the planned metadata updates.
     """

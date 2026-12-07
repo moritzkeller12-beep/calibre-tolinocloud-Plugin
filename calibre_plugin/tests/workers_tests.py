@@ -115,6 +115,30 @@ class WorkerCase(PreferencesCase):
 class UploadTests(WorkerCase):
 
 
+    def test_an_upload_pushes_the_local_metadata(self):
+        """Nach dem Upload muss die Cloud die Calibre-Metadaten kennen.
+
+        Sonst meldet der naechste Vergleich einen Konflikt, weil tolino den
+        Dateinamen als Titel nimmt und Autor/ISBN aus der Datei stammen.
+        """
+        metadata = {1: {"uuid": UUID, "title": "Gut", "authors": "Ada",
+                        "isbn": "9783161484100"}}
+        client = FakeClient()
+        worker, _emitted = self.run_worker(
+            client, jobs=[self.job(1, UUID, "/gut.epub", "Gut")],
+            metadata=metadata)
+        self.assertEqual(
+            [("neu-1", {"title": "Gut", "author": "Ada",
+                         "isbn": "9783161484100"})], client.metadata)
+        self.assertTrue(worker.state[UUID]["meta_verified_fp"])
+
+    def test_an_upload_without_metadata_skips_the_step(self):
+        client = FakeClient()
+        worker, _emitted = self.run_worker(
+            client, jobs=[self.job(1, UUID, "/gut.epub", "Gut")])
+        self.assertEqual([], client.metadata)
+        self.assertNotIn("meta_verified_fp", worker.state[UUID])
+
     def test_a_partial_failure_keeps_the_successful_upload(self):
         jobs = [self.job(1, UUID, "/gut.epub", "Gut"),
                 self.job(2, OTHER, "/kaputt.epub", "Kaputt")]

@@ -8,7 +8,8 @@ from .ui_common import CANCEL_MESSAGE, OP_FAILED, OP_NOT_STARTED, OP_SKIPPED, OP
 from .token_vault import TOKEN_VAULT
 from .config import (account_by_name, account_secrets, load_state, save_state)
 from .errors import SETTINGS_WRITE_DETAIL
-from .planning import local_metadata, plan_collection_updates, remember_collection
+from .planning import (local_metadata, metadata_update_fields,
+                       plan_collection_updates, remember_collection)
 from .comparison import (compare_inventory, content_fingerprint,
                          metadata_fingerprint, reading_state,
                          reset_copy_state, store_reading_state)
@@ -204,6 +205,14 @@ class SyncWorker(_CancellableWorker):
                 "upload", "Hochladen: %s (%s)" %
                 (job.label(), job.format_name),
                 book_uuid=job.book_uuid, format=job.format_name)))
+        # Jeder Upload bekommt einen Metadaten-Schritt: tolino uebernimmt
+        # Titel/Autor/ISBN nicht aus der Datei, sondern aus dem Dateinamen.
+        # Ohne diesen Schritt meldet der naechste Vergleich einen Konflikt.
+        self.upload_meta_ops = []
+        for job in self.jobs:
+            self.upload_meta_ops.append((job, self._add_operation(
+                "metadata", "Metadaten: %s" % job.label(),
+                book_uuid=job.book_uuid)))
         self.delete_ops = []
         for book_uuid, tolino_id in self.removals:
             self.delete_ops.append((
@@ -218,7 +227,8 @@ class SyncWorker(_CancellableWorker):
         self.unread_op = (self._add_operation(
             "unread", "Als ungelesen markieren",
             count=len(self.read_unmarks)) if self.read_unmarks else None)
-        self._total = sum(map(len, (self.meta_ops, self.upload_ops, self.delete_ops)))
+        self._total = sum(map(len, (self.meta_ops, self.upload_ops,
+                                    self.upload_meta_ops, self.delete_ops)))
         self._total += bool(self.read_op) + bool(self.unread_op)
 
     def _remove_replaced_copy(self, job):
@@ -379,13 +389,17 @@ class SyncWorker(_CancellableWorker):
         return True
 
     def _run_uploads(self, operations):
-        for job, operation in operations:
+        for (job, operation), (_same, meta_operation) in zip(
+                operations, self.upload_meta_ops):
             ok, new_id = self._step(
                 operation,
                 "Lade hoch: %s (%s)" % (job.label(), job.format_name),
                 partial(self._client.upload, job.path))
             if not ok:
+                self._finish_operation(meta_operation, OP_SKIPPED,
+                                       reason="Upload fehlgeschlagen")
                 self._advance("Fehlgeschlagen: %s" % job.label())
+                self._advance()
                 continue
             # Die neue Cloud-Kopie startet ungelesen und ohne Sammlungen;
             # alles Kopiegebundene der ersetzten Kopie faellt weg.
@@ -403,6 +417,23 @@ class SyncWorker(_CancellableWorker):
             # Der Upload ist nicht rueckgaengig zu machen: die neue ID muss
             # sofort im Konto stehen, nicht erst am Ende der Phase.
             self._persist_state()
+            # Titel/Autor/ISBN nachziehen: tolino hat den Dateinamen als
+            # Titel uebernommen, der naechste Vergleich saehe sonst einen
+            # Konflikt («Autor oder ISBN weichen ab»).
+            fields = (metadata_update_fields(metadata)
+                      if isinstance(metadata, dict) else {})
+            if fields:
+                meta_ok, _verified = self._step(
+                    meta_operation, "Metadaten: %s" % job.label(),
+                    partial(self._client.update_metadata, str(new_id), fields))
+                if meta_ok:
+                    entry["meta_verified_fp"] = metadata_fingerprint(metadata)
+                    self._persist_state()
+            else:
+                self._checkpoint()
+                self._finish_operation(meta_operation, OP_SKIPPED,
+                                       reason="keine Metadaten zu setzen")
+            self._advance()
             replaced = bool(job.old_id) and str(job.old_id) != str(new_id)
             if job.cover:
                 try:
