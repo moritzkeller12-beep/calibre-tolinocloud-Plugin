@@ -3,6 +3,9 @@
 Alle Tests laufen mit echtem PyQt6 (offscreen); Doppel gibt es nur fuer
 modale Dialoge und die Calibre-Datenbankgrenze.
 """
+import os
+import shutil
+import tempfile
 import types
 from unittest.mock import mock_open, patch
 
@@ -198,3 +201,54 @@ class CloudDeleteTests(UiCase):
         self.assertEqual(1, len(dialog_calls))
         opened.assert_called_once_with("/tmp/from-dialog.epub", "wb")
         opened().write.assert_called_once_with(b"PK")
+
+
+class DownloadTargetTests(UiCase):
+    """Der gelieferte Inhalt bestimmt die Endung; der Dialog bestaetigt sie."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = tempfile.mkdtemp(prefix="download-ziel-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def download(self, answers):
+        dialog = self.ui.dialogs.InventoryDialog(
+            comparison_rows(read_ids=set()))
+        dialog._cached_client = types.SimpleNamespace(
+            download=lambda book_id: b"%PDF-1.7" if book_id == "d1" else b"")
+        select_rows(dialog.table, [0])
+        calls, messages = [], []
+
+        def choose(*args):
+            calls.append(args)
+            return answers[len(calls) - 1]
+
+        with patch.object(self.ui.dialogs, "QFileDialog",
+                          types.SimpleNamespace(getSaveFileName=choose)), \
+             patch.object(self.ui.dialogs, "start_call",
+                          lambda _dialog, call, done, _failed: done(call())), \
+             patch.object(self.ui.dialogs, "info_dialog",
+                          lambda *args, **kwargs: messages.append(args)):
+            dialog.download_selected()
+        return calls, messages
+
+    def test_a_pdf_is_saved_under_the_confirmed_pdf_name(self):
+        source = os.path.join(self.tmp, "buch.epub")
+        suggested = os.path.join(self.tmp, "buch.pdf")
+        target = os.path.join(self.tmp, "gewaehlt.pdf")
+        calls, messages = self.download([(source, ""), (target, "")])
+        self.assertEqual(2, len(calls))
+        self.assertEqual(suggested, calls[1][2])
+        self.assertFalse(os.path.exists(source))
+        self.assertFalse(os.path.exists(suggested))
+        with open(target, "rb") as handle:
+            self.assertEqual(b"%PDF-1.7", handle.read())
+        self.assertEqual("Buch gespeichert", messages[-1][1])
+
+    def test_cancelling_the_corrected_name_saves_nothing(self):
+        source = os.path.join(self.tmp, "buch.epub")
+        calls, messages = self.download([(source, ""), ("", "")])
+        self.assertEqual(2, len(calls))
+        self.assertFalse(os.path.exists(source))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "buch.pdf")))
+        self.assertEqual("Nicht gespeichert", messages[-1][1])

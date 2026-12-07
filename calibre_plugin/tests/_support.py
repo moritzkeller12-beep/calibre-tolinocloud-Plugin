@@ -285,50 +285,39 @@ class RecordingMenu:
         return None
 
 
+# QIcon/QPixmap setzt ui_module_for als Doubles; alle anderen Qt-Namen
+# loest der Stub direkt aus PyQt6 auf. Ein neuer Import braucht damit
+# keine zweite Pflegestelle.
+_QT_DOUBLES = {"QIcon", "QPixmap"}
+
+
 def real_qt_stub():
     global _REAL_QT_APP
     # Der Ersatz sammelt prozessweit: jeder Dialogtest startet mit leerer Liste.
     RecordingMessageBox.calls = []
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     try:
-        from PyQt6.QtCore import QEvent, QItemSelectionModel, QTimer, Qt
-        from PyQt6.QtWidgets import (
-            QApplication, QCheckBox, QComboBox, QDialog, QFormLayout,
-            QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-            QLineEdit, QProgressBar, QPushButton, QStyledItemDelegate,
-            QTableWidget, QTableWidgetItem, QVBoxLayout)
+        from PyQt6 import QtCore, QtWidgets
     except ImportError as exc:
         raise unittest.SkipTest("PyQt6 fehlt: %s" % exc) from exc
     if _REAL_QT_APP is None:
-        _REAL_QT_APP = QApplication.instance() or QApplication([])
-    return {
-        "Qt": Qt,
-        "QEvent": QEvent,
-        "QItemSelectionModel": QItemSelectionModel,
-        "QTimer": QTimer,
+        _REAL_QT_APP = (QtWidgets.QApplication.instance()
+                        or QtWidgets.QApplication([]))
+    stub = {}
+    for module in (QtCore, QtWidgets):
+        for name in dir(module):
+            if ((name.startswith("Q") or name == "Qt")
+                    and name not in _QT_DOUBLES):
+                stub[name] = getattr(module, name)
+    stub.update({
         "QObject": _QtObject,
         "QThread": SyncThread,
         "pyqtSignal": SignalDescriptor,
-        "QDialog": QDialog,
-        "QVBoxLayout": QVBoxLayout,
-        "QHBoxLayout": QHBoxLayout,
-        "QFormLayout": QFormLayout,
-        "QLabel": QLabel,
-        "QPushButton": QPushButton,
-        "QCheckBox": QCheckBox,
-        "QComboBox": QComboBox,
-        "QGroupBox": QGroupBox,
-        "QProgressBar": QProgressBar,
-        "QLineEdit": QLineEdit,
-        "QHeaderView": QHeaderView,
-        "QTableWidget": QTableWidget,
-        "QTableWidgetItem": QTableWidgetItem,
-        "QStyledItemDelegate": QStyledItemDelegate,
-        "QInputDialog": QInputDialog,
         "QMessageBox": RecordingMessageBox,
         "QMenu": RecordingMenu,
         "QFileDialog": None,
-    }
+    })
+    return stub
 
 
 # --- Wiederverwendete GUI-Test-Doubles ---------------------------------

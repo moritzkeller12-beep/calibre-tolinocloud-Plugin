@@ -666,7 +666,7 @@ class InventoryDialog(QDialog):
         )
 
     def _rebuild_table(self, rows, resize_columns=False):
-        import os, time
+        import time
         _timing = os.environ.get("TOLINO_TIMING")
         _started = time.perf_counter()
         self.table.setUpdatesEnabled(False)
