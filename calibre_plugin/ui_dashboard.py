@@ -515,10 +515,11 @@ class SyncDashboard(DashboardParts, QDialog):
         guidance = str((error.short if isinstance(error, TolinoError) else "") or "").strip() or "Anmeldung nicht abgeschlossen"
         title = "%s (Code %s)" % (guidance, code)
         body = LOGIN_NEXT_STEP
-        if code in ("B01", "B03"):
-            # Diese Meldungen nennen die Abhilfe (Browser installieren,
-            # Flatpak-Freigabe, Buchhändler wählen). Der Kurztext allein
-            # sagt dem Nutzer nicht, was zu tun ist.
+        if code in ("B01", "B02", "B03"):
+            # Diese Meldungen nennen die Ursache und die Abhilfe (Browser
+            # installieren, Flatpak-Freigabe, Fenster offen lassen,
+            # Buchhändler wählen). Der Kurztext allein sagt dem Nutzer
+            # nicht, was zu tun ist.
             reason = str(error or "").strip()
             if reason and reason != guidance:
                 body = reason + "\n\n" + LOGIN_NEXT_STEP
