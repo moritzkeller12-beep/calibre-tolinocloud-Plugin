@@ -514,8 +514,16 @@ class SyncDashboard(DashboardParts, QDialog):
         code = error.code if isinstance(error, TolinoError) else "E99"
         guidance = str((error.short if isinstance(error, TolinoError) else "") or "").strip() or "Anmeldung nicht abgeschlossen"
         title = "%s (Code %s)" % (guidance, code)
+        body = LOGIN_NEXT_STEP
+        if code in ("B01", "B03"):
+            # Diese Meldungen nennen die Abhilfe (Browser installieren,
+            # Flatpak-Freigabe, Buchhändler wählen). Der Kurztext allein
+            # sagt dem Nutzer nicht, was zu tun ist.
+            reason = str(error or "").strip()
+            if reason and reason != guidance:
+                body = reason + "\n\n" + LOGIN_NEXT_STEP
         self.status.setText("Anmeldung fehlgeschlagen.")
-        report(self, "warnung", title, LOGIN_NEXT_STEP, "Anmeldefenster")
+        report(self, "warnung", title, body, "Anmeldefenster")
 
     @gui_guard
     def _login_cleanup(self):
