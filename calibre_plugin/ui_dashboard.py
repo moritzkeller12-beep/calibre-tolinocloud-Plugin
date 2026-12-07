@@ -794,6 +794,16 @@ class SyncDashboard(DashboardParts, QDialog):
             self, outcome, failures,
             str(message or "Synchronisierung fehlgeschlagen."),
             cancelled=bool(getattr(worker, "cancelled", False)))
+        # Ein A01 mitten im Lauf ist keine «Angemeldet.»-Situation: die
+        # Statuszeile nennt die Ablehnung, damit kein Scheinerfolg bleibt.
+        account = getattr(self, "account_name", None)
+        run_account = (getattr(worker, "account_name", None)
+                       or getattr(getattr(worker, "context", None),
+                                  "account_name", None))
+        same_account = (run_account is None
+                        or str(run_account) == str(account or ''))
+        if needs_new_login(str(message or '')) and same_account:
+            self.status.setText(NEEDS_LOGIN_STATUS)
 
     def finish_thread(self):
         thread = self.thread
