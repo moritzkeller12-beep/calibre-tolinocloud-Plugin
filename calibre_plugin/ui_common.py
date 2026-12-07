@@ -191,12 +191,31 @@ def _failed_operations(outcome):
     return [item for item in outcome.get('operations') or () if isinstance(item, dict) and item.get('status') == OP_FAILED]
 
 
+def _skip_followups(outcome):
+    """Übersprungene Folgeschritte eines bereits gemeldeten Fehlers.
+
+    Ein fehlgeschlagener Upload lässt seinen Metadatenschritt aus; dessen
+    «übersprungen» ist keine zweite Störung, sondern die Folge des Fehlers,
+    der im Bericht schon einzeln steht.
+    """
+    if not _failed_operations(outcome):
+        return 0
+    return sum(1 for item in outcome.get('operations') or ()
+               if isinstance(item, dict)
+               and item.get('status') == OP_SKIPPED
+               and 'upload fehlgeschlagen' in str(
+                   item.get('reason') or '').casefold())
+
+
 def sync_result_text(outcome, prefix="Fertig"):
     """Kurzbilanz der erfolgreich übertragenen Aktionen."""
     outcome = outcome if isinstance(outcome, dict) else {}
+    followups = _skip_followups(outcome)
     parts = []
     for key, label, _success, _kind in OUTCOME_FIELDS:
         count = int(outcome.get(key) or 0)
+        if key == "skipped" and followups:
+            count = max(0, count - followups)
         if count:
             parts.append("%d %s" % (count, label))
     text = ", ".join(parts)
