@@ -270,6 +270,18 @@ def _http_error_detail(raw_detail):
     return detail
 
 
+def _plain_error_text(text):
+    """Entfernt HTML-Gerüst aus einer Fehlerantwort für den Nutzertext.
+
+    `last_error_text` bleibt unverändert: die WAF-Erkennung prüft dort auf
+    Marker wie «<!doctype html». Nur die Meldung an der Oberfläche wird
+    lesbar gemacht.
+    """
+    plain = re.sub(r"<[^>]+>", " ", str(text or ""))
+    plain = re.sub(r"\s+", " ", plain).strip()
+    return plain or "keine Details"
+
+
 def _n02(message, short, detail=""):
     return TolinoApiError(message, code="N02", short=short, detail=detail)
 
@@ -618,7 +630,7 @@ class TolinoClient:
             self._raise_http_auth_error(exc)
         raise TolinoApiError(
             "tolino-Fehler (HTTP %s): %s"
-            % (exc.code, self.last_error_text), code="N03",
+            % (exc.code, _plain_error_text(self.last_error_text)), code="N03",
             short="tolino meldet einen Fehler (HTTP %s)." % exc.code)
 
 
