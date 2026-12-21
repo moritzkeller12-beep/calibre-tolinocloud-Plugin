@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.1.11
+
+- **Unklare Bücher lassen sich direkt klären.** Im Vergleichsfenster öffnet «Unklarheiten lösen» einen geführten Dialog: mehrdeutige Bücher mit tolino-Kopien verbinden, Konflikte per Metadaten-Übernahme oder Upload auflösen und doppelte bzw. titellose Kopien zum Löschen vormerken. Eine manuelle Zuordnung wird im Konto gespeichert und bleibt auch bei abweichenden Angaben bestehen; Kandidatenzeilen zählen nicht doppelt als unklar. Die Hinweise nennen jetzt den nächsten Schritt statt nur den Grund.
+- **Der Problemlöser ist klarer gegliedert.** Jeder Abschnitt hat eine fette Überschrift und wird durch eine Trennlinie vom vorherigen getrennt; doppelte und nicht zuordenbare Kopien stehen in eigenen, klar getrennten Bereichen.
+- **Bücher mit «nicht synchronisieren» bleiben ihrer tolino-Kopie zugeordnet.** Ist ein in Calibre ignoriertes Buch bereits in tolino vorhanden, wird es auch bei abweichenden Angaben über den eindeutigen Titel zugeordnet und erscheint nicht mehr als «nicht zugeordnet» oder offener Prüffall. Es bleibt ohne Aktion.
+- **Status und Fortschritt im Startfenster werden nicht mehr abgeschnitten.** Beide Texte stehen über die volle Breite, umbrechen bei Platzmangel und das Fenster wächst in der Höhe mit; die Breite bleibt erhalten.
+- **Die Version ist 0.1.11.**
+
 ## 0.1.10
 
 - **Abmelden lässt keinen Access-Token zurück.** Neben dem Refresh-Token werden auch Access-Token, Ablaufzeit und Rotationszeitpunkt aus der Einstellungsdatei entfernt; Konto, Geräte-ID und Sync-Stand bleiben erhalten.
@@ -15,8 +23,6 @@
 - **Die Tests laufen auch unter Windows.** POSIX-spezifische Prozessgruppen-Tests werden dort übersprungen, die Linux- und macOS-Fixtures bauen ihre Pfade mit `os.path.join`, und die Qt-Tests nutzen einen Ersatz für `QTest`, wenn Calibres PyQt6 die `Qt6Test`-DLL nicht mitbringt.
 - **Speichern meldet einen Schreibfehler, statt abzubrechen.** Ist die Einstellungsdatei schreibgeschützt oder von aussen gesperrt — unter Windows scheitert dann der atomare Ersatz —, liefern Anmeldung, Token-Rotation und Kontowechsel `False` statt einer Ausnahme, und die Oberfläche meldet «nicht speicherbar». Der Kontowechsel schrieb ausserdem per `__setitem__` am Datei-Lock vorbei.
 - **Nachladen und Ersetzen bleiben konsistent.** Beim Nachfüllen ab der 400. Zeile ändern die Zellen weder die gespeicherte Auswahl noch laufen sie je Zelle durch die Zusammenfassung aller Zeilen; die ersetzte Cloud-Kopie wird direkt nach dem gesicherten Upload gelöscht, nicht erst nach Metadaten und Cover. Ein abgebrochener Kontodialog und der nächste bewusste Kontowechsel hinterlassen keinen alten Rückfall (ein gerade angelegtes Konto bleibt als Rückfall erhalten), und beim Speichern eines Downloads gibt es nur noch die Rückfrage des Dateidialogs.
-- **Status und Fortschritt im Startfenster werden nicht mehr abgeschnitten.** Beide Texte stehen über die volle Breite, umbrechen bei Platzmangel und das Fenster wächst in der Höhe mit; die Breite bleibt erhalten.
-- **Unklare Bücher lassen sich direkt klären.** Im Vergleichsfenster öffnet «Unklarheiten lösen» einen geführten Dialog: mehrdeutige Bücher mit tolino-Kopien verbinden, Konflikte per Metadaten-Übernahme oder Upload auflösen und doppelte bzw. titellose Kopien zum Löschen vormerken. Eine manuelle Zuordnung wird im Konto gespeichert und bleibt auch bei abweichenden Angaben bestehen; Kandidatenzeilen zählen nicht doppelt als unklar. Die Hinweise nennen jetzt den nächsten Schritt statt nur den Grund.
 - **Ein fehlgeschlagenes Neuladen beim Kontowechsel bleibt nicht stumm.** Scheitert während einer laufenden Anmeldeprüfung das Neuladen der Kontoansicht, protokolliert das Plugin die bereinigte Ursache und stellt die sichtbare Auswahl wieder auf das aktive Konto, sofern es in der Auswahl vorhanden ist. Eine unvollständig aufgebaute Kontoliste bleibt ein bekannter Randfall.
 - **Abgebrochene Antworten gelten als Netzfehler.** Bricht tolino eine HTTP-Antwort mitten im Rumpf ab (`IncompleteRead`, `BadStatusLine`), meldet das Plugin N01 statt E99; ein Abriss beim Lesen des Fehlerkörpers oder beim Download wird genauso behandelt.
 - **Ein Token-Tausch blockiert die Oberfläche nicht mehr.** Die Rotation hält eine eigene Sperrdatei statt der Einstellungssperre; Schliessen, Kontowechsel und Token-Eingabe warten nicht mehr auf das Netz. Zwei Calibre-Instanzen serialisieren den Tausch weiterhin, und ein währenddessen abgemeldeter oder neu angemeldeter Zugang wird von der alten Rotation nicht überschrieben.

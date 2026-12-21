@@ -78,6 +78,16 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(("ambiguous", ["d1", "d2"]),
                          (local["match_reason"], local["candidate_ids"]))
 
+    def test_an_ignored_book_on_tolino_stays_assigned(self):
+        metadata = {1: book(ignored=True, isbn="", authors="Frank Schätzing")}
+        rows = compare_inventory(
+            metadata, {}, [cloud(authors="Unbekannt", isbn="")], ["EPUB"])
+        self.assertEqual(1, len(rows))
+        self.assertEqual(("d1", "ignored", True),
+                         (rows[0]["tolino_id"], rows[0]["group"],
+                          rows[0]["ignored"]))
+        self.assertEqual("Frank Schätzing", rows[0]["authors"])
+
     def test_a_manual_pair_turns_a_conflict_into_a_metadata_update(self):
         metadata = {1: book(authors="Andere Autorin")}
         stored = {UUID: {"tolino_id": "d1"}}

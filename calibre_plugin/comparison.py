@@ -396,6 +396,16 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
     remote_index, match_reason, ambiguous, candidates = _find_remote_match(
         remote, stored_id, local_isbn, title_key, authors, matched,
         reserved, book_uuid)
+    if remote_index is None and not ambiguous and ignored and title_key:
+        # «Nicht synchronisieren» darf eine vorhandene tolino-Kopie nicht als
+        # unzugeordnet zurücklassen. Reicht der eindeutige Titel, gilt die
+        # Kopie als zugeordnet und bleibt ohne Aktion.
+        free_titles = [
+            index for index in remote.by_title.get(title_key, ())
+            if index not in matched
+            and reserved.get(index) in (None, book_uuid)]
+        if len(free_titles) == 1:
+            remote_index, match_reason = free_titles[0], "title"
     file_changed = False
     tolino_id = ""
     status = "new_in_calibre"
@@ -412,7 +422,7 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
             remote_fields = {"remote_title": remote_row["title"],
                              "remote_authors": remote_row["authors"],
                              "remote_isbn": remote_row["isbn"]}
-        if book_uuid and tolino_id and status != "review":
+        if book_uuid and tolino_id and (status != "review" or ignored):
             _remember_tolino_match(state, book_uuid, book_id, tolino_id)
     elif ambiguous:
         status = "review"

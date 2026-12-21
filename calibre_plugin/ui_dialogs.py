@@ -4,7 +4,7 @@ import re
 from collections import namedtuple
 from typing import NamedTuple
 
-from qt.core import (QCheckBox, QComboBox, QDialog, QEvent, QFileDialog, QGroupBox, QTimer,
+from qt.core import (QCheckBox, QComboBox, QDialog, QEvent, QFileDialog, QFrame, QTimer,
                      QHBoxLayout, QHeaderView, QItemSelectionModel, QLabel,
                      QMenu, QMessageBox, QPushButton, QScrollArea, QStyledItemDelegate,
                      QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, Qt)
@@ -1074,6 +1074,7 @@ class ProblemDialog(QDialog):
         scroll.setWidgetResizable(True)
         container = QWidget()
         self.body_layout = QVBoxLayout(container)
+        self.body_layout.setSpacing(8)
         scroll.setWidget(container)
         layout.addWidget(scroll, 1)
         buttons = QHBoxLayout()
@@ -1094,12 +1095,26 @@ class ProblemDialog(QDialog):
             parts.append("ISBN %s" % row.get("isbn"))
         return " · ".join(parts)
 
-    def _add_group(self, title):
-        box = QGroupBox(title)
-        box_layout = QVBoxLayout(box)
+    def _add_section(self, title):
+        """Abschnitt mit Trennlinie und fettem Titel; gibt sein Layout zurück."""
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.HLine)
+        divider.setFrameShadow(QFrame.Shadow.Sunken)
+        self.body_layout.addWidget(divider)
+        box = QWidget()
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(10, 4, 4, 6)
+        heading = QLabel(title)
+        heading.setWordWrap(True)
+        font = heading.font()
+        font.setBold(True)
+        if font.pointSizeF() > 0:
+            font.setPointSizeF(font.pointSizeF() * 1.1)
+        heading.setFont(font)
+        layout.addWidget(heading)
         self.body_layout.addWidget(box)
         self._cards += 1
-        return box_layout
+        return layout
 
     @staticmethod
     def _text(layout, text):
@@ -1180,7 +1195,7 @@ class ProblemDialog(QDialog):
                 continue
             candidates = self._candidate_rows(row)
             if candidates:
-                layout = self._add_group("Buch verbinden")
+                layout = self._add_section("Buch verbinden")
                 self._text(layout, "Calibre-Buch: %s" % self._copy_label(row))
                 self._text(layout,
                     "Wähle die tolino-Kopie, die dasselbe Buch ist. Die "
@@ -1208,7 +1223,7 @@ class ProblemDialog(QDialog):
                 self._add_fallback_card(row)
 
     def _add_conflict_card(self, row):
-        layout = self._add_group("Angaben abgleichen")
+        layout = self._add_section("Angaben abgleichen")
         self._text(layout, "Calibre: %s" % self._copy_label(row))
         self._text(layout, "tolino: %s" % self._copy_label({
             "title": row.get("remote_title"),
@@ -1238,7 +1253,7 @@ class ProblemDialog(QDialog):
         layout.addLayout(buttons)
 
     def _add_fallback_card(self, row):
-        layout = self._add_group("Keine freie tolino-Kopie")
+        layout = self._add_section("Keine freie tolino-Kopie")
         self._text(layout, "Calibre-Buch: %s" % self._copy_label(row))
         self._text(layout,
             "Dieses Buch hat keine freie tolino-Kopie mehr. Du kannst es "
@@ -1266,7 +1281,7 @@ class ProblemDialog(QDialog):
              for rows in groups.values() if len(rows) > 1),
             key=lambda item: str(item[0]).casefold())
         for title, rows in duplicates:
-            layout = self._add_group(
+            layout = self._add_section(
                 "Doppelte Kopien in tolino (%d Kopien)" % len(rows))
             self._text(layout, "Titel: «%s»" % title)
             self._text(layout,
@@ -1298,7 +1313,7 @@ class ProblemDialog(QDialog):
             rows = [row for row in rows if id(row) not in seen]
             seen.update(id(row) for row in rows)
             if not rows: continue
-            layout = self._add_group(title)
+            layout = self._add_section(title)
             self._text(layout, hint)
             for row in rows:
                 self._add_copy_line(layout, row)

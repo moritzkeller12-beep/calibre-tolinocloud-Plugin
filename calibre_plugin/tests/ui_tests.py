@@ -271,6 +271,36 @@ class ProblemSolverTests(UiCase):
                          (other["tolino_id"], other["status"], other["group"]))
         self.assertEqual(0, parent._selection_counts()["undecided"])
 
+    def test_ignored_book_on_tolino_is_not_unassigned_or_unclear(self):
+        rows = compare_inventory(
+            {1: self.local_book(ignored=True, authors="Frank Schätzing",
+                                isbn="")},
+            {}, [self.cloud(authors="Unbekannt", isbn="")], ["EPUB"],
+            read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(rows, on_pair=lambda *_: True)
+        self.assertEqual(1, len(parent.rows))
+        row = parent.rows[0]
+        self.assertEqual(("d1", "ignored", True),
+                         (row["tolino_id"], row["group"], row["ignored"]))
+        self.assertEqual(0, parent._selection_counts()["undecided"])
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        self.assertEqual(0, solver._cards)
+
+    def test_sections_use_separator_lines(self):
+        from PyQt6.QtWidgets import QFrame
+        rows = compare_inventory(
+            {1: self.local_book()}, {},
+            [self.cloud(authors="Unbekannt"),
+             self.cloud("d2", title="Doppelt", authors="A"),
+             self.cloud("d3", title="Doppelt", authors="A")],
+            ["EPUB"], read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(rows)
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        self.assertEqual(2, solver._cards)
+        lines = [frame for frame in solver.findChildren(QFrame)
+                 if frame.frameShape() == QFrame.Shape.HLine]
+        self.assertEqual(solver._cards, len(lines))
+
     def test_failed_pairing_changes_nothing(self):
         rows = compare_inventory(
             {1: self.local_book()}, {},
