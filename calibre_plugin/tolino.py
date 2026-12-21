@@ -143,11 +143,13 @@ class _SafeRedirects(HTTPRedirectHandler):
     """
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urlsplit(str(newurl))
         try:
+            target = urlsplit(str(newurl))
             target_origin = _origin(target)
         except ValueError:
-            target_origin = None
+            # Auch ein kaputter Link -- etwa ein unvollstaendiges IPv6 -- ist
+            # ein unsicheres Ziel und kein unerwarteter Fehler (E99).
+            target, target_origin = None, None
         if (target_origin is None or target.scheme.casefold() != "https"
                 or not target.hostname):
             # Der abgelehnte Antwort-Stream wird nicht mehr gebraucht und

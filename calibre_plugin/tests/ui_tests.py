@@ -3,6 +3,7 @@
 Alle Tests laufen mit echtem PyQt6 (offscreen); Doppel gibt es nur fuer
 modale Dialoge und die Calibre-Datenbankgrenze.
 """
+import copy
 import os
 import shutil
 import tempfile
@@ -96,6 +97,37 @@ class UpdateCheckTests(UiCase):
         self.assertIsNone(dashboard._call_worker)
 
 
+class DashboardLayoutTests(UiCase):
+
+    def test_long_progress_text_wraps_instead_of_clipping(self):
+        from PyQt6.QtWidgets import QApplication
+
+        class Dashboard(self.ui.dashboard.SyncDashboard):
+            def load_values(self):
+                pass
+
+            def check_update(self):
+                pass
+
+        dashboard = Dashboard(None)
+        self.addCleanup(dashboard.deleteLater)
+        self.assertTrue(dashboard.status.wordWrap())
+        self.assertTrue(dashboard.progress_label.wordWrap())
+        dashboard.show()
+        dashboard.thread = object()
+        dashboard.update_status()
+        dashboard.progress_changed(
+            3, 5, "Synchronisierung läuft: Lade hoch: "
+            + "ein sehr langer Buchtitel " * 8)
+        QApplication.processEvents()
+        width = dashboard.progress_label.width()
+        self.assertLessEqual(
+            dashboard.progress_label.heightForWidth(width),
+            dashboard.progress_label.height())
+        dashboard.thread = None
+        dashboard.close()
+
+
 class InventoryDialogTests(UiCase):
 
     def _dialog(self, rows=None):
@@ -129,6 +161,183 @@ class InventoryDialogTests(UiCase):
         dialog.apply_recommended()
         self.assertEqual({1}, dialog._selected_book_ids("upload"))
         self.assertEqual(1, dialog._selection_counts()["work"])
+
+    def test_lazy_rows_keep_the_stored_read_choice(self):
+        """Auch beim Nachfuellen ab Zeile 400 kippt Qt keine Auswahl.
+
+        Eine zum Loeschen markierte Cloud-Zeile zeigt ihre Aktion deaktiviert
+        und ohne Haken. Ohne den Schutz in `_fill_rows` schriebe der
+        itemChanged-Rueckruf dieses «leer» als Benutzerwahl zurueck.
+        """
+        from PyQt6.QtWidgets import QApplication
+
+        count = self.ui.dialogs.InventoryDialog.LAZY_INITIAL_ROWS + 50
+        base = comparison_rows()[0]
+        rows = []
+        for index in range(count):
+            row = copy.deepcopy(base)
+            row["tolino_id"] = "d%d" % index
+            rows.append(row)
+        dialog = self._dialog(rows)
+        last = next(row for row in dialog.rows
+                    if row["tolino_id"] == "d%d" % (count - 1))
+        # Erst nach dem Aufbau markieren: die Zeile wird erst vom Timer
+        # gefuellt und steht dann deaktiviert ohne Haken in der Tabelle.
+        last["delete_cloud"] = True
+        last["read"].chosen = True
+        QApplication.processEvents()
+        self.assertEqual(count, dialog._next_row)
+        self.assertTrue(last["read"].chosen)
+
+
+class ProblemSolverTests(UiCase):
+
+    @staticmethod
+    def local_book(**extra):
+        book = {"uuid": UUID, "title": "Der Schwarm",
+                "authors": "Frank Schätzing", "isbn": "",
+                "formats": ["EPUB"]}
+        book.update(extra)
+        return book
+
+    @staticmethod
+    def cloud(tolino_id="d1", **extra):
+        record = {"tolino_id": tolino_id, "title": "Der Schwarm",
+                  "authors": "Frank Schätzing", "isbn": ""}
+        record.update(extra)
+        return record
+
+    def test_button_counts_unclear_rows_and_opens_solver(self):
+        rows = compare_inventory(
+            {1: self.local_book()}, {},
+            [self.cloud(authors="Unbekannt")], ["EPUB"], read_ids=set())
+        opened = []
+        parent = self.ui.dialogs.InventoryDialog(rows)
+        class Solver:
+            def __init__(self, rows, on_pair=None, parent=None):
+                self.rows, self.feedback = rows, types.SimpleNamespace(
+                    text=lambda: "Verbunden.")
+            def exec(self):
+                opened.append(True)
+            def deleteLater(self):
+                pass
+        with patch.object(self.ui.dialogs, "ProblemDialog", Solver):
+            self.assertEqual("Unklarheiten lösen (1)", parent.solve_button.text())
+            self.assertTrue(parent.solve_button.isEnabled())
+            parent.solve_button.click()
+        self.assertEqual([True], opened)
+        self.assertEqual("Verbunden.", parent.action_feedback.text())
+
+    def test_pairing_connects_book_and_copy_and_selects_metadata(self):
+        rows = compare_inventory(
+            {1: self.local_book()}, {},
+            [self.cloud(authors="Unbekannt")], ["EPUB"], read_ids=set())
+        pairs = []
+        def on_pair(*args):
+            pairs.append(args)
+            return True
+        parent = self.ui.dialogs.InventoryDialog(rows, on_pair=on_pair)
+        local = next(row for row in parent.rows if row["book_id"] == 1)
+        candidate = next(row for row in parent.rows if row["book_id"] is None)
+        solver = self.ui.dialogs.ProblemDialog(
+            parent.rows, on_pair=on_pair, parent=parent)
+        self.assertTrue(solver.pair(local, "d1"))
+        self.assertEqual([(UUID, 1, "d1")], pairs)
+        self.assertEqual("d1", local["tolino_id"])
+        self.assertNotIn(candidate, parent.rows)
+        self.assertEqual(("changed", "action"),
+                         (local["status"], local["group"]))
+        self.assertTrue(local["metadata"])
+        self.assertFalse(local["upload"])
+        self.assertEqual(0, parent._selection_counts()["undecided"])
+        self.assertEqual(1, parent._selection_counts()["metadata"])
+        self.assertEqual(["d1"], [row["tolino_id"] for row in parent.rows])
+
+    def test_pairing_ambiguous_title_leaves_other_copy_as_tolino_only(self):
+        rows = compare_inventory(
+            {1: self.local_book()}, {},
+            [self.cloud("d1"), self.cloud("d2")], ["EPUB"], read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(rows)
+        local = next(row for row in parent.rows if row["book_id"] == 1)
+        self.assertEqual("ambiguous", local["match_reason"])
+        self.assertEqual({"d1", "d2"}, set(local["candidate_ids"]))
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        self.assertEqual(1, solver._cards)
+        self.assertTrue(solver.pair(local, "d1"))
+        self.assertEqual(("identical", "unchanged", False),
+                         (local["status"], local["group"], local["metadata"]))
+        other = next(row for row in parent.rows if row["book_id"] is None)
+        self.assertEqual(("d2", "only_tolino", "tolino_only"),
+                         (other["tolino_id"], other["status"], other["group"]))
+        self.assertEqual(0, parent._selection_counts()["undecided"])
+
+    def test_failed_pairing_changes_nothing(self):
+        rows = compare_inventory(
+            {1: self.local_book()}, {},
+            [self.cloud(authors="Unbekannt")], ["EPUB"], read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(rows, on_pair=lambda *args: False)
+        local = next(row for row in parent.rows if row["book_id"] == 1)
+        solver = self.ui.dialogs.ProblemDialog(
+            parent.rows, on_pair=parent.on_pair, parent=parent)
+        self.assertFalse(solver.pair(local, "d1"))
+        self.assertEqual("", local["tolino_id"])
+        self.assertEqual(2, len(parent.rows))
+        self.assertEqual("Nicht gespeichert",
+                         self.ui.dialogs.QMessageBox.calls[-1][2])
+
+    def test_conflict_can_take_metadata_or_upload(self):
+        book = self.local_book(isbn="9780306406157")
+        cloud = self.cloud(authors="Andere", isbn="9780306406157")
+        rows = compare_inventory(
+            {1: book}, {UUID: {"tolino_id": "d1"}}, [cloud], ["EPUB"],
+            read_ids=set())
+        self.assertEqual(("review", "conflict"),
+                         (rows[0]["status"], rows[0]["match_reason"]))
+        pairs = []
+        parent = self.ui.dialogs.InventoryDialog(
+            rows, on_pair=lambda *args: pairs.append(args) or True)
+        solver = self.ui.dialogs.ProblemDialog(
+            parent.rows, on_pair=parent.on_pair, parent=parent)
+        row = parent.rows[0]
+        self.assertTrue(solver.apply_metadata(row))
+        self.assertEqual([(UUID, 1, "d1")], pairs)
+        self.assertEqual(("changed", "action", True, False),
+                         (row["status"], row["group"], row["metadata"],
+                          row["upload"]))
+        self.assertEqual(0, parent._selection_counts()["undecided"])
+
+        rows = compare_inventory(
+            {1: book}, {UUID: {"tolino_id": "d1"}}, [cloud], ["EPUB"],
+            read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(rows, on_pair=lambda *args: True)
+        solver = self.ui.dialogs.ProblemDialog(
+            parent.rows, on_pair=parent.on_pair, parent=parent)
+        row = parent.rows[0]
+        self.assertTrue(solver.apply_upload(row))
+        self.assertEqual(("changed", "action", False, True),
+                         (row["status"], row["group"], row["metadata"],
+                          row["upload"]))
+
+    def test_duplicate_titles_can_be_marked_for_deletion_and_undone(self):
+        rows = compare_inventory(
+            {}, {},
+            [self.cloud("d1", title="Doppelt", authors="A"),
+             self.cloud("d2", title="Doppelt", authors="A")], ["EPUB"],
+            read_ids=set())
+        self.assertEqual(["duplicate_tolino", "duplicate_tolino"],
+                         [row["status"] for row in rows])
+        parent = self.ui.dialogs.InventoryDialog(rows)
+        self.assertEqual(2, parent._selection_counts()["undecided"])
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        first = parent.rows[0]
+        self.assertTrue(solver.toggle_delete(first))
+        self.assertTrue(first.get("delete_cloud"))
+        self.assertEqual(1, parent._selection_counts()["undecided"])
+        self.assertEqual(1, len(parent.selected_cloud_deletions()))
+        self.assertTrue(solver.toggle_delete(first))
+        self.assertIsNone(first.get("delete_cloud"))
+        self.assertEqual(2, parent._selection_counts()["undecided"])
+        self.assertEqual([], parent.selected_cloud_deletions())
 
 
 class CloudDeleteTests(UiCase):

@@ -7,7 +7,7 @@ from .matching import author_tokens, authors_match, canonical_isbn, is_valid_isb
 
 # Felder, die zu genau EINER Cloud-Kopie gehoeren: nach einem Kopiewechsel
 # wertlos. Dieselbe Liste nutzen Zuruecksetzen und Drei-Wege-Merge.
-COPY_BOUND_FIELDS = ("reading", "collections", "meta_verified_fp")
+COPY_BOUND_FIELDS = ("reading", "collections", "meta_verified_fp", "manual_pair")
 
 
 def _file_changed(metadata, previous_entry, format_name):
@@ -26,10 +26,13 @@ def comparison_group(status):
 
 
 _REASON_EXPLANATIONS = {
-    "title_only": ("Nur der Titel stimmt überein. Ein Upload würde "
-                   "vermutlich ein Duplikat erzeugen."),
-    "ambiguous": "Mehrere mögliche Treffer in tolino.",
-    "conflict": "Autor oder ISBN weichen ab.",
+    "title_only": ("Nur der Titel stimmt überein. Mit «Unklarheiten lösen» "
+                   "die richtige tolino-Kopie verbinden – ein Upload würde "
+                   "sonst ein Duplikat erzeugen."),
+    "ambiguous": ("Mehrere tolino-Kopien passen. Mit «Unklarheiten lösen» "
+                  "die richtige Kopie verbinden."),
+    "conflict": ("Autor oder ISBN weichen ab. Mit «Unklarheiten lösen» "
+                 "Angaben abgleichen oder neu hochladen."),
 }
 
 
@@ -243,7 +246,7 @@ def _remote_rows(inventory, read_known, read_ids, progress_known,
             tolino_id, "only_tolino",
             _read_flags(tolino_id, read_known, read_ids),
             _progress_state(tolino_id, progress_known, progress_by_id),
-            "Nur in tolino – kann heruntergeladen werden.",
+            "Nur in tolino – kann heruntergeladen oder gelöscht werden.",
             file_changed=False,
             normalized_title=normalize_title(record["title"])))
     return rows
@@ -298,7 +301,12 @@ def _matched_status(metadata, remote, old, selected_format, authors,
                     local_isbn):
     # Gleiche Metadaten dürfen eine geänderte Datei nicht verdecken.
     file_changed = _file_changed(metadata, old, selected_format)
-    if _metadata_conflict(remote, authors, local_isbn): return "review", "conflict", file_changed
+    # Eine vom Nutzer verbundene Kopie bleibt zugeordnet; abweichende
+    # Angaben sind dann eine Metadaten-Änderung, kein neuer Prüffall.
+    manual_pair = (bool(old.get("manual_pair"))
+                   and str(old.get("tolino_id") or "").strip() == remote["tolino_id"])
+    if _metadata_conflict(remote, authors, local_isbn) and not manual_pair:
+        return "review", "conflict", file_changed
     same_fields = _same_comparison_fields(metadata, remote)
     current_meta_fp = metadata_fingerprint(metadata)
     # Nur ein nach PUT per GET bestaetigter Patch ueberstimmt Inventarwerte.
@@ -316,9 +324,10 @@ def _matched_status(metadata, remote, old, selected_format, authors,
 def _title_only_match(remote, title_key, matched, disputed):
     title_candidates = remote.by_title.get(title_key, ()) if title_key else ()
     free_titles = [item for item in title_candidates if item not in matched]
-    if not free_titles: return "new_in_calibre", ""
+    if not free_titles: return "new_in_calibre", "", []
     disputed.update(free_titles)
-    return ("review", "ambiguous" if len(free_titles) > 1 else "title_only")
+    return ("review", "ambiguous" if len(free_titles) > 1 else "title_only",
+            free_titles)
 
 
 def reset_copy_state(entry):
@@ -347,6 +356,28 @@ def _remember_tolino_match(state, book_uuid, book_id, tolino_id):
     entry["calibre_id"] = book_id
 
 
+def remember_manual_pair(state, book_uuid, book_id, tolino_id):
+    """Eine vom Nutzer gewählte Zuordnung dauerhaft merken.
+
+    `manual_pair` hält fest, dass die Zuordnung bewusst gewählt wurde:
+    abweichende Angaben gelten danach als zu aktualisierende Metadaten,
+    nicht als neuer Konflikt. Bei einem Kopiewechsel fällt das Merkmal
+    wie alle kopiegebundenen Werte weg.
+    """
+    key = valid_book_uuid(book_uuid)
+    tolino_id = str(tolino_id or "").strip()
+    if not isinstance(state, dict) or not key or not tolino_id:
+        return False
+    entry = state_entry(state, key, create=True)
+    previous = str(entry.get("tolino_id") or "").strip()
+    if previous != tolino_id:
+        reset_copy_state(entry)
+    entry["tolino_id"] = tolino_id
+    entry["calibre_id"] = book_id
+    entry["manual_pair"] = True
+    return True
+
+
 def _local_comparison_row(book_id, metadata, remote, state, reserved,
                           preferred_formats, matched, disputed, read_known,
                           read_ids, progress_known, progress_by_id,
@@ -368,6 +399,7 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
     file_changed = False
     tolino_id = ""
     status = "new_in_calibre"
+    candidate_indexes, remote_fields = [], {}
     if remote_index is not None:
         matched.add(remote_index)
         remote_row = remote.rows[remote_index]
@@ -375,13 +407,19 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
         status, override, file_changed = _matched_status(metadata, remote_row, old, selected_format, authors, local_isbn)
         if override:
             match_reason = override
+        if status == "review" and match_reason == "conflict":
+            # Nur für den Problemlöser: beide Fassungen nebeneinander zeigen.
+            remote_fields = {"remote_title": remote_row["title"],
+                             "remote_authors": remote_row["authors"],
+                             "remote_isbn": remote_row["isbn"]}
         if book_uuid and tolino_id and status != "review":
             _remember_tolino_match(state, book_uuid, book_id, tolino_id)
     elif ambiguous:
         status = "review"
         disputed.update(candidates)
+        candidate_indexes = list(candidates)
     else:
-        status, match_reason = _title_only_match(remote, title_key, matched, disputed)
+        status, match_reason, candidate_indexes = _title_only_match(remote, title_key, matched, disputed)
 
     row = _comparison_row(
         book_id, title, authors, isbn, tolino_id, status,
@@ -395,8 +433,11 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
         stale_cloud_id=(stored_id if status == "new_in_calibre"
                         and not tolino_id and stored_id else ""),
         ignored=ignored, match_reason=match_reason,
+        candidate_ids=[remote.rows[index]["tolino_id"]
+                       for index in candidate_indexes],
         file_changed=file_changed,
-        has_preferred_format=bool(selected_format))
+        has_preferred_format=bool(selected_format),
+        **remote_fields)
     if read_column:
         row["read_column"] = True
         local = metadata.get("calibre_read")
@@ -410,11 +451,14 @@ def _review_row(row, status, explanation):
 
 def _leftover_remote_row(row, disputed, title_counts, row_index):
     if row_index in disputed:
-        return _review_row(row, 'review', 'Möglicher Treffer, nicht eindeutig.')
+        return _review_row(row, 'review',
+            'Möglicher Treffer, nicht eindeutig – mit «Unklarheiten lösen» zuordnen.')
     if not row["title"]:
-        return _review_row(row, 'not_matchable', 'tolino-Datensatz ohne Titel – nicht zuordenbar.')
+        return _review_row(row, 'not_matchable',
+            'tolino-Datensatz ohne Titel – nicht zuordenbar. Mit «Unklarheiten lösen» prüfen und bei Bedarf löschen.')
     if title_counts.get(row["normalized_title"], 0) > 1:
-        return _review_row(row, 'duplicate_tolino', 'Titel mehrfach in tolino – nicht automatisch hochladen.')
+        return _review_row(row, 'duplicate_tolino',
+            'Titel mehrfach in tolino – mit «Unklarheiten lösen» überzählige Kopien zum Löschen vormerken.')
     return row
 
 

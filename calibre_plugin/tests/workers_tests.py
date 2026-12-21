@@ -9,7 +9,7 @@ from .. import config
 from ..errors import TolinoApiError
 from ..planning import SyncJob
 from ..run_context import RunContext
-from ._support import (OTHER, UUID, PreferencesCase,
+from ._support import (OTHER, UUID, PreferencesCase, break_settings,
                        execute_worker, real_qt_stub, ui_module_for)
 
 
@@ -156,6 +156,39 @@ class UploadTests(WorkerCase):
         self.assertEqual(1, report.count("(Code N03)"))
         self.assertIn("completed", emitted)
         self.assertNotIn("failed", emitted)
+
+    def test_a_replaced_copy_is_deleted_before_the_metadata_step(self):
+        """Ein Abbruch nach dem Upload darf die alte Kopie nicht verwaisen.
+
+        Die neue ID ist gesichert; die alte Kopie muss weg, bevor der
+        Metadaten-Schritt abbrechen oder an der Anmeldung scheitern kann.
+        """
+        state = {UUID: {"tolino_id": "alt", "calibre_id": 1}}
+        metadata = {1: {"uuid": UUID, "title": "Gut", "authors": "Ada",
+                        "isbn": "9783161484100"}}
+        worker = self.ui.workers.SyncWorker(
+            self.context,
+            [self.job(1, UUID, "/gut.epub", "Gut", old_id="alt")],
+            [], metadata=metadata, state=state)
+        client = FakeClient(on_upload=worker.cancel)
+        self.run_with(worker, client)
+        self.assertEqual(["alt"], client.deleted)
+        self.assertEqual([], client.metadata)
+
+    def test_a_failed_state_save_keeps_the_replaced_copy(self):
+        """Die alte Kopie faellt nur weg, wenn die neue ID gesichert ist."""
+        state = {UUID: {"tolino_id": "alt", "calibre_id": 1}}
+        metadata = {1: {"uuid": UUID, "title": "Gut", "authors": "Ada",
+                        "isbn": "9783161484100"}}
+        worker = self.ui.workers.SyncWorker(
+            self.context,
+            [self.job(1, UUID, "/gut.epub", "Gut", old_id="alt")],
+            [], metadata=metadata, state=state)
+        client = FakeClient()
+        break_settings(self)
+        emitted = execute_worker(worker, client, self.ui, "completed")
+        self.assertEqual([], client.deleted)
+        self.assertIn("failed", emitted)
 
 
 class ReadingAndMetadataTests(WorkerCase):

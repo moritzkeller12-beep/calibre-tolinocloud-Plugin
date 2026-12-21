@@ -43,6 +43,23 @@ def served(http, refresh="start", hardware=HARDWARE, **options):
         yield TolinoClient(1, hardware, refresh=refresh, **options), server
 
 
+class RedirectSafetyTests(unittest.TestCase):
+
+    def test_a_broken_redirect_url_is_rejected_as_unsafe(self):
+        """Ein kaputter Link ist N02, kein roher ValueError (E99)."""
+        from urllib.request import Request
+
+        from ..tolino import _SafeRedirects
+
+        request = Request("https://bosh.pageplace.de/bosh/rest/x")
+        for target in ("https://[::1", "https://example.com:bad/"):
+            with self.subTest(target=target):
+                with self.assertRaises(TolinoApiError) as caught:
+                    _SafeRedirects().redirect_request(
+                        request, None, 302, "Found", {}, target)
+                self.assertEqual("N02", caught.exception.code)
+
+
 class LoginTests(unittest.TestCase):
 
     def test_login_exchanges_the_token_and_reports_the_rotation(self):

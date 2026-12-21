@@ -108,6 +108,30 @@ class PersistTests(OrchestrationCase):
         self.assertEqual(["tolino-IDs"], failures)
 
 
+class PairingSaveTests(OrchestrationCase):
+
+    def test_a_manual_pair_is_saved_and_rolled_back_on_error(self):
+        dashboard = dashboard_stub()
+        context = RunContext.from_values({"account_name": "A"})
+        state = {UUID: {"tolino_id": "alt", "calibre_id": 1,
+                        "reading": {"read": True}}}
+        pair = self.method("_pair_callback")(dashboard)(context, state)
+        self.assertTrue(pair(UUID, 7, "d1"))
+        stored = config.account_by_name("A")["state"][UUID]
+        self.assertEqual(("d1", 7, True),
+                         (stored["tolino_id"], stored["calibre_id"],
+                          stored["manual_pair"]))
+        self.assertNotIn("reading", stored)
+
+        state = {UUID: {"tolino_id": "d1", "calibre_id": 7,
+                        "manual_pair": True}}
+        with patch.object(self.ui.dashboard, "save_state", return_value=False):
+            pair = self.method("_pair_callback")(dashboard)(context, state)
+            self.assertFalse(pair(UUID, 7, "d2"))
+        self.assertEqual({"tolino_id": "d1", "calibre_id": 7,
+                          "manual_pair": True}, state[UUID])
+
+
 class MirrorTests(OrchestrationCase):
 
     def all_columns_database(self):
@@ -272,6 +296,36 @@ class SettingsSaveTests(OrchestrationCase):
         self.assertTrue(any("Kontoansicht" in message for message in messages))
         self.assertTrue(any("Kontoauswahl" in message for message in messages))
 
+    def test_the_account_fallback_ends_with_the_next_switch(self):
+        combo = types.SimpleNamespace(findData=lambda _name: 0,
+                                      setCurrentIndex=lambda _index: None)
+        dashboard = self.dashboard_for_save(
+            account_name="A", account_names=["A"], _account_before_new="",
+            account_select=combo, login_thread=None, values=lambda: {},
+            load_values=lambda: None)
+        # Ein abgebrochener Namensdialog legt kein Konto an und darf keinen
+        # Rückfall für ein späteres Entfernen hinterlassen.
+        with patch.object(self.ui.dashboard, "QInputDialog",
+                          types.SimpleNamespace(
+                              getText=lambda *_args: ("", False))):
+            dashboard.new_account()
+        self.assertEqual("", dashboard._account_before_new)
+        # Ein angelegtes Konto braucht den Rückfall für ein sofortiges
+        # Entfernen; er bleibt deshalb nach dem Anlegen stehen.
+        with patch.object(self.ui.dashboard, "QInputDialog",
+                          types.SimpleNamespace(
+                              getText=lambda *_args: ("B", True))), \
+             patch.object(self.ui.dashboard, "save_account",
+                          return_value=True):
+            dashboard.new_account()
+        self.assertEqual("A", dashboard._account_before_new)
+        # Der nächste bewusste Wechsel beendet den Rückfall.
+        dashboard.account_names = ["A", "B"]
+        with patch.object(self.ui.dashboard, "set_active_account",
+                          return_value=True):
+            self.assertTrue(dashboard.switch_account("B"))
+        self.assertEqual("", dashboard._account_before_new)
+
     def dashboard_for_save(self, **attrs):
         dashboard = types.SimpleNamespace(**attrs)
         dashboard._save_visible_account = lambda: attrs.get("saved", True)
@@ -344,9 +398,9 @@ class ChainCase(OrchestrationCase):
 
         dashboard._confirm_comparison = confirm
         for name in ("start_sync", "_snapshot_ready", "_prepare_ready",
-                     "_finish_progress_thread", "_finish_snapshot",
-                     "_finish_prepare", "_snapshot_failed", "_prepare_failed",
-                     "_failed"):
+                     "_pair_callback", "_finish_progress_thread",
+                     "_finish_snapshot", "_finish_prepare",
+                     "_snapshot_failed", "_prepare_failed", "_failed"):
             setattr(dashboard, name, self.method(name)(dashboard))
         return dashboard, database
 

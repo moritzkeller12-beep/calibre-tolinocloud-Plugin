@@ -10,9 +10,10 @@ import tempfile
 import types
 import unittest
 
-from ..comparison import (compare_inventory)
+from ..comparison import compare_inventory, remember_manual_pair
 from ..inventory import parse_inventory
-from ..planning import (local_metadata, plan_actions, plan_sync)
+from ..planning import (local_metadata, plan_actions, plan_metadata_updates,
+                        plan_sync)
 from ..run_context import RunContext
 from ._support import OTHER, UUID, CalibreDatabase
 
@@ -57,6 +58,41 @@ class ComparisonTests(unittest.TestCase):
                                  (rows[0]["tolino_id"],
                                   rows[0]["match_reason"],
                                   rows[0]["status"]))
+
+    def test_title_only_and_ambiguous_rows_keep_their_candidates(self):
+        title_only = compare_inventory(
+            {1: book(authors="Niemand", isbn="")}, {},
+            [cloud(authors="Unbekannt", isbn="")], ["EPUB"])
+        local = next(row for row in title_only if row["book_id"] == 1)
+        self.assertEqual(("title_only", ["d1"]),
+                         (local["match_reason"], local["candidate_ids"]))
+        remote = next(row for row in title_only if row["book_id"] is None)
+        self.assertEqual(("d1", "review"),
+                         (remote["tolino_id"], remote["status"]))
+
+        ambiguous = compare_inventory(
+            {1: book(isbn="")}, {},
+            [cloud(tolino_id="d1", isbn=""),
+             cloud(tolino_id="d2", isbn="")], ["EPUB"])
+        local = next(row for row in ambiguous if row["book_id"] == 1)
+        self.assertEqual(("ambiguous", ["d1", "d2"]),
+                         (local["match_reason"], local["candidate_ids"]))
+
+    def test_a_manual_pair_turns_a_conflict_into_a_metadata_update(self):
+        metadata = {1: book(authors="Andere Autorin")}
+        stored = {UUID: {"tolino_id": "d1"}}
+        conflict = compare_inventory(metadata, stored, [cloud()], ["EPUB"])
+        self.assertEqual(("review", "conflict"),
+                         (conflict[0]["status"], conflict[0]["match_reason"]))
+        self.assertEqual("Frank Schätzing", conflict[0]["remote_authors"])
+
+        state = {}
+        self.assertTrue(remember_manual_pair(state, UUID, 1, "d1"))
+        resolved = compare_inventory(metadata, state, [cloud()], ["EPUB"])
+        self.assertEqual(("changed", "action"),
+                         (resolved[0]["status"], resolved[0]["group"]))
+        updates = plan_metadata_updates(metadata, state, [], {1})
+        self.assertEqual("d1", updates[0].tolino_id)
 
 
 class LocalMetadataTests(unittest.TestCase):

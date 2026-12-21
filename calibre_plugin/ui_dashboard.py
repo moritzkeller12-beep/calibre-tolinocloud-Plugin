@@ -1,4 +1,6 @@
 """Hauptfenster, Einstellungen und der sichtbare Sync-Ablauf."""
+import copy
+
 from qt.core import QDialog, QInputDialog, QThread, Qt
 from .ui_common import (CANCEL_MESSAGE, COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP,
                         LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP,
@@ -8,8 +10,10 @@ from calibre.gui2 import error_dialog, info_dialog
 from .token_vault import TOKEN_VAULT
 from .config import (PREFERRED_FORMATS, account_by_name, account_summary,
                      load_state, remove_account as remove_saved_account,
-                     save_account, save_credentials, set_active_account,
-                     settings)
+                     save_account, save_credentials, save_state,
+                     set_active_account, settings)
+from .comparison import remember_manual_pair
+from .identifiers import valid_book_uuid
 from .run_context import RunContext
 from .library import TOLINO_IGNORE_COLUMN, bool_column_available, column_state, library_scope, normalize_formats
 from .sync_results import finish_sync, mirror_account_reading, mirror_comparison_reading, report, report_sync
@@ -143,6 +147,8 @@ class SyncDashboard(DashboardParts, QDialog):
             self.load_values()
             return False
         self.load_values()
+        # Ein bewusster Wechsel beendet den Rückfall eines neuen Kontos.
+        self._account_before_new = ""
         return True
 
     def new_account(self):
@@ -155,6 +161,9 @@ class SyncDashboard(DashboardParts, QDialog):
         base, accepted = QInputDialog.getText(self, "Neues Konto", "Name:")
         base = str(base).strip()
         if not accepted or not base:
+            # Der Rückfall gehoert zu einem angelegten Konto, nicht zu
+            # einem abgebrochenen Dialog.
+            self._account_before_new = ""
             return
         names = set(self.account_names)
         name, number = base, 2
@@ -163,8 +172,12 @@ class SyncDashboard(DashboardParts, QDialog):
             number += 1
         if not save_account(name, {"name": name}, active=name):
             self._save_failed("Konto nicht angelegt")
+            self._account_before_new = ""
             return
         self.load_values()
+        # Der Rückfall bleibt bis zum Entfernen stehen: nur so landet ein
+        # gerade angelegtes und sofort entferntes Konto wieder beim
+        # bisherigen statt beim ersten Konto.
         self.account_select.setCurrentIndex(self.account_select.findData(name))
 
     def remove_account(self):
@@ -305,6 +318,25 @@ class SyncDashboard(DashboardParts, QDialog):
         self.progress.setVisible(running)
         self.progress_label.setVisible(running)
         self._apply_button_state(running, logged_in)
+        self._fit_texts()
+
+    def _fit_texts(self):
+        """Wortumbruch-Höhe für Status und Fortschritt setzen.
+
+        QLabel wächst bei umbrochenem Text nicht von selbst mit der
+        Fensterhöhe mit; ohne diese Mindesthöhe werden beide Zeilen
+        abgeschnitten. Die Breite des Fensters bleibt unverändert.
+        """
+        for label in (self.status, self.progress_label):
+            if label.isVisible() and label.width() > 0:
+                label.setMinimumHeight(max(
+                    label.fontMetrics().height(),
+                    label.heightForWidth(label.width())))
+            else:
+                label.setMinimumHeight(0)
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
 
     def _apply_button_state(self, running, logged_in):
         login_button = self.login_button
@@ -571,6 +603,7 @@ class SyncDashboard(DashboardParts, QDialog):
         self.progress.setVisible(True)
         self.progress_label.setVisible(True)
         self.progress_label.setText(label)
+        self._fit_texts()
 
     def _start_local_snapshot(self, database, context, state):
         self._begin_progress('Bibliothek wird gelesen …', 'Lese Calibre-Bibliothek …')
@@ -644,6 +677,7 @@ class SyncDashboard(DashboardParts, QDialog):
     @gui_guard
     def _set_progress_text(self, widget, text):
         widget.setText(str(text))
+        self._fit_texts()
 
     @gui_guard
     def _prepare_ready(self, payload):
@@ -679,7 +713,8 @@ class SyncDashboard(DashboardParts, QDialog):
                 client_factory=lambda: TOKEN_VAULT.login(
                     context.account_name),
                 automatic=len(_planning.plan_collection_updates(
-                    series_map, state)))
+                    series_map, state)),
+                on_pair=self._pair_callback(context, state))
             if selection is None:
                 return
             preparation = _planning.plan_actions(self, context, metadata, state, selection, series_map=series_map)
@@ -698,7 +733,28 @@ class SyncDashboard(DashboardParts, QDialog):
             report(self, 'fehler', 'Vergleich fehlgeschlagen',
                    message + ' Es wurde nichts geändert.', 'Vorbereitung')
 
-    def _confirm_comparison(self, comparison, client_factory, automatic):
+    def _pair_callback(self, context, state):
+        """Zuordnung sofort im Konto-State sichern; bei Fehler zurückrollen."""
+        def pair(book_uuid, book_id, tolino_id):
+            key = valid_book_uuid(book_uuid)
+            if not key or not context.account_name:
+                return False
+            rollback = copy.deepcopy(state)
+            # Der geänderte Eintrag zählt als neuer Stand, damit auch
+            # kopiegebundene Merkmale der gewählten Kopie gespeichert werden.
+            base = copy.deepcopy(state)
+            base.pop(key, None)
+            if not remember_manual_pair(state, key, book_id, tolino_id):
+                return False
+            if save_state(context.account_name, state, base):
+                return True
+            state.clear()
+            state.update(rollback)
+            return False
+        return pair
+
+    def _confirm_comparison(self, comparison, client_factory, automatic,
+                            on_pair=None):
         import os, time
         _timing = os.environ.get("TOLINO_TIMING")
         _t0 = time.perf_counter()
@@ -712,7 +768,8 @@ class SyncDashboard(DashboardParts, QDialog):
                 "ignore_column": bool_column_available(
                     getattr(self.gui, "current_db", None),
                     TOLINO_IGNORE_COLUMN),
-            })
+            },
+            on_pair=on_pair)
         if _timing:
             _clicked = getattr(self, "_timing_click", None)
             log_info("TIMING Dialog: Bau %.3fs, ab Klick %.3fs, %d Zeilen"
@@ -780,6 +837,7 @@ class SyncDashboard(DashboardParts, QDialog):
             self.progress_label.setText('Synchronisierung läuft: %d von %d Aktionen abgeschlossen.' % (done, total))
         else:
             self.progress_label.setText("Synchronisierung läuft …")
+        self._fit_texts()
 
     def cancel_sync(self):
         snapshot = self.snapshot_worker
@@ -791,6 +849,7 @@ class SyncDashboard(DashboardParts, QDialog):
         if self.worker:
             self.worker.cancel()
         self.progress_label.setText("Abbruch angefordert …")
+        self._fit_texts()
         self.primary.setEnabled(False)
 
     @gui_guard

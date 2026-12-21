@@ -146,14 +146,18 @@ class DashboardParts:
         self.login_button.setAutoDefault(False)
         self.settings_button.setAutoDefault(False)
         self.primary.setDefault(True)
-        form = QFormLayout()
-        for label, widget in (
-                (self.account_quick_label, self.account_quick),
-                ("", self.login_button), ("", self.primary),
-                ("", self.status), ("", self.progress_label),
-                ("", self.progress), ("", self.settings_button)):
-            form.addRow(label, widget)
-        root.addLayout(form)
+        # Volle Breite statt Formularzeile: lange Status- und
+        # Fortschrittstexte werden umbrochen, statt abgeschnitten zu werden.
+        account_row = QHBoxLayout()
+        account_row.addWidget(self.account_quick_label)
+        account_row.addWidget(self.account_quick, 1)
+        root.addLayout(account_row)
+        self.status.setWordWrap(True)
+        self.progress_label.setWordWrap(True)
+        for widget in (self.login_button, self.primary, self.status,
+                       self.progress_label, self.progress,
+                       self.settings_button):
+            root.addWidget(widget)
 
     def _build_transfer_settings(self):
         form = self.settings_dialog.transfer_form

@@ -417,6 +417,12 @@ class SyncWorker(_CancellableWorker):
             # Der Upload ist nicht rueckgaengig zu machen: die neue ID muss
             # sofort im Konto stehen, nicht erst am Ende der Phase.
             self._persist_state()
+            # Die ersetzte Kopie muss jetzt weg. Bricht der Lauf vor dem Ende
+            # ab oder scheitert die Anmeldung im Metadaten-Schritt, bliebe sie
+            # sonst ohne Verweis in tolino zurueck. Dieselbe ID ist die neue
+            # Kopie und wird nicht geloescht.
+            if job.old_id and str(job.old_id) != str(new_id):
+                self._remove_replaced_copy(job)
             # Titel/Autor/ISBN nachziehen: tolino hat den Dateinamen als
             # Titel uebernommen, der naechste Vergleich saehe sonst einen
             # Konflikt («Autor oder ISBN weichen ab»).
@@ -434,17 +440,12 @@ class SyncWorker(_CancellableWorker):
                 self._finish_operation(meta_operation, OP_SKIPPED,
                                        reason="keine Metadaten zu setzen")
             self._advance()
-            replaced = bool(job.old_id) and str(job.old_id) != str(new_id)
             if job.cover:
                 try:
                     self._client.upload_cover(new_id, job.cover, image_suffix(job.cover))
                 except Exception as exc:
                     cover_op = self._add_operation('cover', 'Buchcover: %s' % job.label(), book_uuid=job.book_uuid)
                     self._fail(cover_op, exc, fatal=True)
-            # Liefert tolino beim Ersetzen dieselbe ID, ist das die neue
-            # Kopie -- sie darf nicht als «alte» gelöscht werden.
-            if replaced:
-                self._remove_replaced_copy(job)
             self._advance("Hochgeladen: %s" % job.label())
 
     def run(self):
