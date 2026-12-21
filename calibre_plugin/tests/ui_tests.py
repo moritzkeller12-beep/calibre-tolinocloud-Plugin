@@ -222,7 +222,7 @@ class ProblemSolverTests(UiCase):
             def deleteLater(self):
                 pass
         with patch.object(self.ui.dialogs, "ProblemDialog", Solver):
-            self.assertEqual("Unklarheiten lösen (1)", parent.solve_button.text())
+            self.assertEqual("Problemlöser", parent.solve_button.text())
             self.assertTrue(parent.solve_button.isEnabled())
             parent.solve_button.click()
         self.assertEqual([True], opened)
@@ -285,6 +285,59 @@ class ProblemSolverTests(UiCase):
         self.assertEqual(0, parent._selection_counts()["undecided"])
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         self.assertEqual(0, solver._cards)
+
+    def test_other_messages_get_cards_and_actions(self):
+        new_book = {"uuid": OTHER, "title": "Nur lokal", "authors": "A",
+                    "isbn": "", "formats": ["EPUB"], "ignored": False}
+        meta = self.local_book(isbn="9780306406157")
+        changed = self.cloud(title="Der Schwarm (Roman)",
+                             isbn="9780306406157")
+        lonely = self.cloud("d2", title="Nur in tolino", authors="B")
+        rows = compare_inventory(
+            {1: meta, 2: new_book}, {UUID: {"tolino_id": "d1"}},
+            [changed, lonely], ["EPUB"], read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(rows)
+        self.assertEqual("Problemlöser", parent.solve_button.text())
+        self.assertTrue(parent.solve_button.isEnabled())
+        changed_row = next(row for row in parent.rows if row["book_id"] == 1)
+        new_row = next(row for row in parent.rows if row["book_id"] == 2)
+        lonely_row = next(row for row in parent.rows if row["tolino_id"] == "d2")
+        self.assertEqual("changed", changed_row["status"])
+        self.assertEqual("Der Schwarm (Roman)", changed_row["remote_title"])
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        self.assertEqual(3, solver._cards)
+        self.assertTrue(changed_row["metadata"])
+        self.assertTrue(solver.set_metadata(changed_row, False))
+        self.assertFalse(changed_row["metadata"])
+        self.assertTrue(solver.set_metadata(changed_row, True))
+        self.assertTrue(changed_row["metadata"])
+        self.assertTrue(new_row["upload"])
+        self.assertTrue(solver.set_upload(new_row, False))
+        self.assertFalse(new_row["upload"])
+        self.assertTrue(solver.set_upload(new_row, True))
+        self.assertTrue(new_row["upload"])
+        self.assertTrue(solver.toggle_delete(lonely_row))
+        self.assertTrue(lonely_row.get("delete_cloud"))
+
+    def test_changed_file_gets_upload_card(self):
+        book = self.local_book(isbn="9780306406157")
+        book["format_signatures"] = {"EPUB": "neu"}
+        rows = compare_inventory(
+            {1: book},
+            {UUID: {"tolino_id": "d1", "content_fp": "alt"}},
+            [self.cloud(isbn="9780306406157")], ["EPUB"], read_ids=set())
+        self.assertEqual(("changed", True),
+                         (rows[0]["status"], rows[0]["file_changed"]))
+        parent = self.ui.dialogs.InventoryDialog(rows)
+        row = parent.rows[0]
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        self.assertEqual(1, solver._cards)
+        self.assertTrue(row["upload"])
+        self.assertFalse(row["metadata"])
+        self.assertTrue(solver.set_upload(row, False))
+        self.assertFalse(row["upload"])
+        self.assertTrue(solver.set_upload(row, True))
+        self.assertTrue(row["upload"])
 
     def test_sections_use_separator_lines(self):
         from PyQt6.QtWidgets import QFrame

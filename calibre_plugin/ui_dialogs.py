@@ -237,7 +237,7 @@ class InventoryDialog(QDialog):
     DELETE_TOOLTIP = 'Zum Löschen aus tolino markiert – zuerst «Löschmarkierung aufheben».'
     INTRO_TEXT = ("Wähle pro Buch: Upload (Datei), Metadaten "
                   "(Titel, Autor, ISBN) oder Lesestatus. Unklare oder doppelte "
-                  "Bücher klärst du mit «Unklarheiten lösen». Geändert wird "
+                  "Bücher klärst du mit «Problemlöser». Geändert wird "
                   "erst mit «Synchronisierung starten».")
 
     # (Label, Methode, feste Argumente, Prädikat): EINE Tabelle für Menü,
@@ -362,10 +362,11 @@ class InventoryDialog(QDialog):
         self.recommend.setToolTip('Wählt Upload oder Metadaten für eindeutig zugeordnete Bücher.')
         self.clear_selection = QPushButton("Auswahl zurücksetzen")
         self.clear_selection.setToolTip('Setzt alle Auswahlen zurück. Nichts wird verändert.')
-        self.solve_button = QPushButton("Unklarheiten lösen")
+        self.solve_button = QPushButton("Problemlöser")
         self.solve_button.setToolTip(
             'Ordnet mehrdeutige Bücher zu, gleicht abweichende Angaben ab '
-            'und merkt doppelte Kopien zum Löschen vor.')
+            'und merkt doppelte Kopien zum Löschen vor; zeigt auch offene '
+            'Metadaten-, Datei- und tolino-Meldungen.')
         helpers.addWidget(QLabel("Anzeigen"))
         helpers.addWidget(self.group_filter)
         helpers.addWidget(self.solve_button)
@@ -871,14 +872,13 @@ class InventoryDialog(QDialog):
             undecided = counts["undecided"]
             if undecided:
                 summary_text += (
-                    " · %d %s unklar – mit «Unklarheiten lösen» klären"
+                    " · %d %s unklar – mit «Problemlöser» klären"
                     % (undecided, plural(undecided, "Buch", "Bücher")))
             summary.setText(summary_text)
         solve = getattr(self, "solve_button", None)
         if solve is not None:
-            solve.setText("Unklarheiten lösen (%d)" % undecided if undecided
-                          else "Unklarheiten lösen")
-            solve.setEnabled(undecided > 0)
+            solve.setText("Problemlöser")
+            solve.setEnabled(bool(self.rows))
         confirm = self.confirm
         if confirm is not None:
             total = counts["work"]
@@ -1042,10 +1042,10 @@ def _metadata_differs(local, remote):
 
 
 class ProblemDialog(QDialog):
-    """Geführter Problemlöser für alles, was «unklar» ist.
+    """Geführter Problemlöser für alle Meldungen des Vergleichs.
 
-    Drei klare Aufgaben an einem Ort: mehrdeutige Bücher verbinden,
-    abweichende Angaben abgleichen und doppelte tolino-Kopien zum Löschen
+    Mehrdeutige Bücher verbinden, abweichende Angaben abgleichen,
+    Metadaten oder Buchdateien aktualisieren und tolino-Kopien zum Löschen
     vormerken. Der Dialog ändert nur die Zeilen des Vergleichsfensters;
     Übertragungen und Löschungen starten weiterhin erst mit
     «Synchronisierung starten».
@@ -1053,7 +1053,7 @@ class ProblemDialog(QDialog):
 
     def __init__(self, rows, on_pair=None, parent=None):
         QDialog.__init__(self, parent)
-        self.setWindowTitle("Unklarheiten lösen")
+        self.setWindowTitle("Problemlöser")
         self.setMinimumSize(640, 460)
         self.resize(760, 560)
         self.rows = rows
@@ -1061,10 +1061,11 @@ class ProblemDialog(QDialog):
         self._cards = 0
         layout = QVBoxLayout(self)
         intro = QLabel(
-            "Ordne mehrdeutige Bücher zu, gleiche abweichende Angaben ab "
-            "oder merke doppelte Kopien zum Löschen vor. Zuordnungen "
-            "werden sofort gespeichert; hochgeladen, aktualisiert oder "
-            "gelöscht wird erst mit «Synchronisierung starten».")
+            "Ordne mehrdeutige Bücher zu, gleiche abweichende Angaben ab, "
+            "entscheide über Metadaten- und Dateiänderungen oder merke "
+            "Kopien zum Löschen vor. Zuordnungen werden sofort gespeichert; "
+            "hochgeladen, aktualisiert oder gelöscht wird erst mit "
+            "«Synchronisierung starten».")
         intro.setWordWrap(True)
         layout.addWidget(intro)
         self.feedback = QLabel()
@@ -1102,6 +1103,9 @@ class ProblemDialog(QDialog):
         divider.setFrameShadow(QFrame.Shadow.Sunken)
         self.body_layout.addWidget(divider)
         box = QWidget()
+        policy = box.sizePolicy()
+        policy.setHeightForWidth(True)
+        box.setSizePolicy(policy)
         layout = QVBoxLayout(box)
         layout.setContentsMargins(10, 4, 4, 6)
         heading = QLabel(title)
@@ -1180,13 +1184,31 @@ class ProblemDialog(QDialog):
         self._clear_body()
         self._cards = 0
         self._add_pairing_cards()
+        self._add_action_cards()
         self._add_duplicate_cards()
         self._add_other_cards()
         if not self._cards:
             self._text(self.body_layout,
-                "Keine Unklarheiten offen. Du kannst das Fenster schliessen "
+                "Keine offenen Meldungen. Du kannst das Fenster schliessen "
                 "und mit «Synchronisierung starten» fortfahren.")
         self.body_layout.addStretch(1)
+        # Neuaufbau sofort vermessen: sonst bleibt der Scrollbereich bis zum
+        # nächsten Layoutlauf auf der alten Höhe und die Abschnitte
+        # überlappen oder werden abgeschnitten.
+        self._relayout()
+        QTimer.singleShot(0, self._relayout)
+
+    def _relayout(self):
+        try:
+            container = self.body_layout.parentWidget()
+            if container is None:
+                return
+            self.body_layout.invalidate()
+            self.body_layout.activate()
+            container.adjustSize()
+            self.body_layout.activate()
+        except RuntimeError:
+            pass
 
     def _add_pairing_cards(self):
         for row in list(self.rows):
@@ -1264,6 +1286,70 @@ class ProblemDialog(QDialog):
                                self.fallback_upload(target))
         layout.addWidget(upload)
 
+    def _add_action_cards(self):
+        for row in self.rows:
+            if (row.get("book_id") is None or row.get("ignored")
+                    or row.get("group") == "review" or _IS_DELETED(row)):
+                continue
+            if row.get("status") == "new_in_calibre":
+                self._add_upload_card(
+                    row, "Nur in Calibre",
+                    "Noch nicht in tolino – kann hochgeladen werden.")
+            elif row.get("status") == "changed":
+                if (row.get("file_changed")
+                        or row.get("manual_action") == "upload"):
+                    self._add_upload_card(
+                        row,
+                        "Buchdatei aktualisieren" if row.get("file_changed")
+                        else "Buch hochladen",
+                        "Buchdatei unterscheidet sich – Hochladen lädt die "
+                        "neue Datei und ersetzt die tolino-Kopie."
+                        if row.get("file_changed") else
+                        "Die Calibre-Datei ersetzt die tolino-Kopie.")
+                else:
+                    self._add_metadata_card(row)
+
+    def _add_upload_card(self, row, title, hint):
+        layout = self._add_section(title)
+        self._text(layout, "Calibre-Buch: %s" % self._copy_label(row))
+        selected = bool(row.get("upload"))
+        state = ("Vorgemerkt: wird hochgeladen." if selected
+                 else "Nicht vorgemerkt: wird nicht hochgeladen.")
+        self._text(layout, hint + " " + state)
+        button = QPushButton("Nicht hochladen" if selected
+                             else "Zum Hochladen vormerken")
+        button.setToolTip('Hebt die Upload-Auswahl auf.' if selected
+                          else 'Lädt die Calibre-Datei beim Start in tolino hoch.')
+        button.setEnabled(bool(row_capabilities(row)["upload"]))
+        button.clicked.connect(
+            lambda _checked=False, target=row, enable=not selected:
+            self.set_upload(target, enable))
+        layout.addWidget(button)
+
+    def _add_metadata_card(self, row):
+        layout = self._add_section("Metadaten aktualisieren")
+        self._text(layout, "Calibre: %s" % self._copy_label(row))
+        if row.get("remote_title") is not None:
+            self._text(layout, "tolino: %s" % self._copy_label({
+                "title": row.get("remote_title"),
+                "authors": row.get("remote_authors"),
+                "isbn": row.get("remote_isbn")}))
+        selected = bool(row.get("metadata"))
+        state = ("Vorgemerkt: Titel, Autor und ISBN werden aktualisiert."
+                 if selected else
+                 "Nicht vorgemerkt: die tolino-Angaben bleiben unverändert.")
+        self._text(layout, "Nur Metadaten unterscheiden sich – kein "
+                           "erneuter Upload nötig. " + state)
+        button = QPushButton("Nicht aktualisieren" if selected
+                             else "Metadaten übernehmen")
+        button.setToolTip('Hebt die Metadaten-Auswahl auf.' if selected
+                          else 'Übernimmt Titel, Autor und ISBN aus Calibre in die tolino-Kopie.')
+        button.setEnabled(bool(row_capabilities(row)["metadata"]))
+        button.clicked.connect(
+            lambda _checked=False, target=row, enable=not selected:
+            self.set_metadata(target, enable))
+        layout.addWidget(button)
+
     def _add_duplicate_cards(self):
         claimed = self._open_candidate_ids()
         groups = {}
@@ -1298,6 +1384,10 @@ class ProblemDialog(QDialog):
         titleless = [row for row in self.rows
                      if row.get("tolino_id")
                      and not str(row.get("title") or "").strip()]
+        tolino_only = [row for row in self.rows
+                       if row.get("book_id") is None
+                       and row.get("status") == "only_tolino"
+                       and str(row.get("title") or "").strip()]
         orphans = [row for row in self.rows
                    if row.get("book_id") is None
                    and row.get("status") == "review"
@@ -1307,6 +1397,10 @@ class ProblemDialog(QDialog):
                 ("Kopien ohne Titel in tolino",
                  "Diese Kopien lassen sich keinem Buch zuordnen. Merke sie "
                  "zum Löschen vor, wenn du sie nicht brauchst.", titleless),
+                ("Nur in tolino",
+                 "Diese Kopien sind nur in tolino. Du kannst sie behalten, "
+                 "im Vergleichsfenster herunterladen oder zum Löschen "
+                 "vormerken.", tolino_only),
                 ("Weitere tolino-Kopien",
                  "Diesen Kopien ist kein Calibre-Buch zugeordnet. Du kannst "
                  "sie behalten oder zum Löschen vormerken.", orphans)):
@@ -1361,6 +1455,9 @@ class ProblemDialog(QDialog):
             return False
         candidate_ids = [str(item) for item in (row.get("candidate_ids") or ())]
         row["tolino_id"] = tolino_id
+        row["remote_title"] = candidate.get("title")
+        row["remote_authors"] = candidate.get("authors")
+        row["remote_isbn"] = candidate.get("isbn")
         row["read"].known = candidate["read"].known
         row["read"].cloud = candidate["read"].cloud
         row["read"].chosen = candidate["read"].cloud
@@ -1376,12 +1473,14 @@ class ProblemDialog(QDialog):
                 "Manuell verbunden. Titel, Autor oder ISBN weichen ab – "
                 "Metadaten werden aus Calibre übernommen.")
             row["metadata"] = bool(row_capabilities(row)["metadata"])
+            row["manual_action"] = "metadata"
         else:
             row["status"] = "identical"
             row["group"] = "unchanged"
             row["explanation"] = (
                 "Manuell verbunden – keine Unterschiede in den geprüften Angaben.")
             row["metadata"] = False
+            row["manual_action"] = ""
         row["upload"] = False
         if candidate in self.rows:
             self.rows.remove(candidate)
@@ -1402,6 +1501,7 @@ class ProblemDialog(QDialog):
         row["status"] = "changed"
         row["group"] = "action"
         row["match_reason"] = "manual"
+        row["manual_action"] = "metadata"
         row["explanation"] = (
             "Vorgemerkt: Titel, Autor und ISBN werden aus Calibre in tolino "
             "aktualisiert.")
@@ -1421,12 +1521,47 @@ class ProblemDialog(QDialog):
         row["status"] = "changed"
         row["group"] = "action"
         row["match_reason"] = "manual"
+        row["manual_action"] = "upload"
         row["explanation"] = (
             "Vorgemerkt: Die Calibre-Datei wird hochgeladen und ersetzt die "
             "tolino-Kopie.")
         self.feedback.setText(
             "Vorgemerkt: «%s» wird hochgeladen und ersetzt die tolino-Kopie." %
             (row.get("title") or "Ohne Titel"))
+        self._populate()
+        return True
+
+    def set_upload(self, row, enabled):
+        """Upload-Auswahl einer Meldung umschalten."""
+        if _IS_DELETED(row) or (enabled and not row_capabilities(row)["upload"]):
+            return False
+        row["upload"] = bool(enabled)
+        if enabled:
+            row["metadata"] = False
+            self.feedback.setText(
+                "Vorgemerkt: «%s» wird hochgeladen." %
+                (row.get("title") or "Ohne Titel"))
+        else:
+            self.feedback.setText(
+                "Nicht vorgemerkt: «%s» wird nicht hochgeladen." %
+                (row.get("title") or "Ohne Titel"))
+        self._populate()
+        return True
+
+    def set_metadata(self, row, enabled):
+        """Metadaten-Auswahl einer Meldung umschalten."""
+        if _IS_DELETED(row) or (enabled and not row_capabilities(row)["metadata"]):
+            return False
+        row["metadata"] = bool(enabled)
+        if enabled:
+            row["upload"] = False
+            self.feedback.setText(
+                "Vorgemerkt: Metadaten von «%s» werden aktualisiert." %
+                (row.get("title") or "Ohne Titel"))
+        else:
+            self.feedback.setText(
+                "Nicht vorgemerkt: Metadaten von «%s» bleiben unverändert." %
+                (row.get("title") or "Ohne Titel"))
         self._populate()
         return True
 
@@ -1438,6 +1573,7 @@ class ProblemDialog(QDialog):
         row["group"] = "action"
         row["upload"] = True
         row["metadata"] = False
+        row["manual_action"] = "upload"
         row["match_reason"] = "manual"
         row["candidate_ids"] = []
         row["explanation"] = (

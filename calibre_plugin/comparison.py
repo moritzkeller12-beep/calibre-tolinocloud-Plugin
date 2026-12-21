@@ -26,12 +26,12 @@ def comparison_group(status):
 
 
 _REASON_EXPLANATIONS = {
-    "title_only": ("Nur der Titel stimmt überein. Mit «Unklarheiten lösen» "
+    "title_only": ("Nur der Titel stimmt überein. Mit «Problemlöser» "
                    "die richtige tolino-Kopie verbinden – ein Upload würde "
                    "sonst ein Duplikat erzeugen."),
-    "ambiguous": ("Mehrere tolino-Kopien passen. Mit «Unklarheiten lösen» "
+    "ambiguous": ("Mehrere tolino-Kopien passen. Mit «Problemlöser» "
                   "die richtige Kopie verbinden."),
-    "conflict": ("Autor oder ISBN weichen ab. Mit «Unklarheiten lösen» "
+    "conflict": ("Autor oder ISBN weichen ab. Mit «Problemlöser» "
                  "Angaben abgleichen oder neu hochladen."),
 }
 
@@ -417,8 +417,9 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
         status, override, file_changed = _matched_status(metadata, remote_row, old, selected_format, authors, local_isbn)
         if override:
             match_reason = override
-        if status == "review" and match_reason == "conflict":
-            # Nur für den Problemlöser: beide Fassungen nebeneinander zeigen.
+        if ((status == "review" and match_reason == "conflict")
+                or status == "changed"):
+            # Für den Problemlöser: beide Fassungen nebeneinander zeigen.
             remote_fields = {"remote_title": remote_row["title"],
                              "remote_authors": remote_row["authors"],
                              "remote_isbn": remote_row["isbn"]}
@@ -462,13 +463,13 @@ def _review_row(row, status, explanation):
 def _leftover_remote_row(row, disputed, title_counts, row_index):
     if row_index in disputed:
         return _review_row(row, 'review',
-            'Möglicher Treffer, nicht eindeutig – mit «Unklarheiten lösen» zuordnen.')
+            'Möglicher Treffer, nicht eindeutig – mit «Problemlöser» zuordnen.')
     if not row["title"]:
         return _review_row(row, 'not_matchable',
-            'tolino-Datensatz ohne Titel – nicht zuordenbar. Mit «Unklarheiten lösen» prüfen und bei Bedarf löschen.')
+            'tolino-Datensatz ohne Titel – nicht zuordenbar. Mit «Problemlöser» prüfen und bei Bedarf löschen.')
     if title_counts.get(row["normalized_title"], 0) > 1:
         return _review_row(row, 'duplicate_tolino',
-            'Titel mehrfach in tolino – mit «Unklarheiten lösen» überzählige Kopien zum Löschen vormerken.')
+            'Titel mehrfach in tolino – mit «Problemlöser» überzählige Kopien zum Löschen vormerken.')
     return row
 
 
