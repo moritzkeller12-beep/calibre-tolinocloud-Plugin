@@ -573,11 +573,10 @@ class SyncDashboard(DashboardParts, QDialog):
         self.update_status()
 
     def start_sync(self):
-        """Bibliothek vergleichen: lokaler Snapshot und Netz im Hintergrund.
+        """Calibre mit tolino vergleichen: Snapshot und Netz im Hintergrund.
 
-        Der Snapshot läuft in `LocalMetadataWorker`; Calibres `new_api` ist
-        threadsafe. Danach übernimmt `PrepareWorker` Login und Cloud-Inventar.
-        Nur der GUI-Thread fasst Widgets an.
+        Der Snapshot läuft in `LocalMetadataWorker`, danach übernimmt
+        `PrepareWorker` Login und Cloud-Inventar. Widgets nur im GUI-Thread.
         """
         if _active_work_thread(self):
             return

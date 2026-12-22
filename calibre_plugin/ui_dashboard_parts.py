@@ -4,10 +4,11 @@ from .identifiers import display_title
 from .library import COLUMN_KIND_NAMES, CUSTOM_COLUMNS, create_custom_columns
 from .partners import PARTNERS
 from .tolino import log_warning, sanitize_error
-from qt.core import (QComboBox, QDialog, QFormLayout, QFrame, QGroupBox,
+from qt.core import (QComboBox, QDialog, QFormLayout, QGroupBox,
                      QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar,
-                     QPushButton, QVBoxLayout)
-from .ui_common import COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP, LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP
+                     QPushButton, QVBoxLayout, Qt)
+from .ui_common import (COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP,
+                        LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP, divider, scale_font)
 
 
 def _button(text, tip="", slot=None):
@@ -17,6 +18,10 @@ def _button(text, tip="", slot=None):
     if slot is not None:
         button.clicked.connect(slot)
     return button
+
+
+def _section_label(text):
+    return scale_font(QLabel(text), bold=True)
 
 
 def _combo(items=(), tip="", slot=None, activated=None):
@@ -37,13 +42,18 @@ def _combo(items=(), tip="", slot=None, activated=None):
 def _settings_dialog(dashboard):
     dialog = QDialog(dashboard)
     dialog.setWindowTitle("Einstellungen")
-    dialog.setMinimumWidth(620)
+    dialog.setMinimumWidth(560)
     layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(16, 14, 16, 12)
+    layout.setSpacing(12)
     for name, title in (("transfer", "Übertragung"),
                         ("accounts", "Konten und Anmeldung")):
         group = QGroupBox(title)
         setattr(dialog, name, group)
-        setattr(dialog, name + "_form", QFormLayout(group))
+        form = QFormLayout(group)
+        form.setContentsMargins(12, 10, 12, 10)
+        form.setSpacing(8)
+        setattr(dialog, name + "_form", form)
         layout.addWidget(group)
     dialog.close_button = _button(
         "Speichern und schliessen",
@@ -106,27 +116,34 @@ class DashboardParts:
     """Widget-Aufbau; Ablauf und Zustand bleiben im Dashboard."""
 
     def _build_ui(self):
+        self.setMinimumWidth(520)
         root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 14)
+        root.setSpacing(10)
+        self.heading = scale_font(QLabel("tolino Cloud Sync"), 1.3, bold=True)
+        root.addWidget(self.heading)
         intro = QLabel(
-            "Melde dich bei tolino an und vergleiche deine Calibre-Bibliothek "
-            "mit tolino. Ausgewählte Änderungen werden erst nach deiner "
-            "Bestätigung übertragen.")
+            "Melde dich an und vergleiche deine Calibre-Bibliothek mit tolino. "
+            "Ausgewählte Änderungen werden erst nach deiner Bestätigung "
+            "übertragen.")
         intro.setWordWrap(True)
         root.addWidget(intro)
+        root.addWidget(divider())
         self._build_main_actions(root)
         self.settings_dialog = _settings_dialog(self)
         self._build_transfer_settings()
         self._build_account_settings()
-        root.addWidget(_button("Schliessen", slot=self.close))
+        root.addStretch(1)
+        bottom = QHBoxLayout()
         self.version_label = QLabel()
         self.version_label.setToolTip('Vergleicht die installierte Plugin-Version mit dem Stand auf GitHub (main).')
-        font = self.version_label.font()
-        if font.pointSizeF() > 0:
-            font.setPointSizeF(font.pointSizeF() * 0.8)
-        elif font.pixelSize() > 0:
-            font.setPixelSize(max(1, int(font.pixelSize() * 0.8)))
-        self.version_label.setFont(font)
-        root.addWidget(self.version_label)
+        scale_font(self.version_label, 0.8)
+        bottom.addWidget(self.version_label)
+        bottom.addStretch(1)
+        close = _button("Schliessen", "Schliesst das Fenster.", self.close)
+        close.setAutoDefault(False)
+        bottom.addWidget(close)
+        root.addLayout(bottom)
 
     def _build_main_actions(self, root):
         self.status = QLabel()
@@ -136,28 +153,36 @@ class DashboardParts:
                 "Sync-Stand.",
             slot=lambda index: self._account_selected(
                 index, self.account_quick))
-        self.account_quick_label = QLabel("Konto")
-        self.login_button = _button(LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP, self.browser_login)
-        self.primary = _button(COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP, self.primary_action)
-        self.progress_label, self.progress = QLabel("Bereit"), QProgressBar()
-        self.progress.setRange(0, 1)
-        self.progress.setVisible(False)
-        self.progress_label.setVisible(False)
-        self.settings_button = _button('Einstellungen …', 'Upload-Formate und Konten.', self.open_settings)
-        self.login_button.setAutoDefault(False)
-        self.settings_button.setAutoDefault(False)
-        self.primary.setDefault(True)
-        # Volle Breite statt Formularzeile: lange Status- und
-        # Fortschrittstexte werden umbrochen, statt abgeschnitten zu werden.
+        self.account_quick_label = _section_label("Konto")
         account_row = QHBoxLayout()
         account_row.addWidget(self.account_quick_label)
         account_row.addWidget(self.account_quick, 1)
         root.addLayout(account_row)
+        self.login_button = _button(LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP, self.browser_login)
+        self.login_button.setAutoDefault(False)
+        login_row = QHBoxLayout()
+        login_row.addWidget(self.status, 1)
+        login_row.addWidget(self.login_button)
+        root.addWidget(_section_label("Anmeldung"))
+        root.addLayout(login_row)
+        self.primary = _button(COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP, self.primary_action)
+        self.primary.setMinimumHeight(40)
+        self.primary.setDefault(True)
+        scale_font(self.primary, 1.12, bold=True)
+        self.progress_label, self.progress = QLabel("Bereit"), QProgressBar()
+        self.progress.setRange(0, 1)
+        self.progress.setVisible(False)
+        self.progress_label.setVisible(False)
         self.progress_label.setWordWrap(True)
-        for widget in (self.login_button, self.primary, self.status,
-                       self.progress_label, self.progress,
-                       self.settings_button):
-            root.addWidget(widget)
+        root.addSpacing(2)
+        root.addWidget(self.primary)
+        root.addWidget(self.progress_label)
+        root.addWidget(self.progress)
+        root.addWidget(divider())
+        root.addWidget(_section_label("Upload-Formate und Konten"))
+        self.settings_button = _button('Einstellungen …', 'Upload-Formate und Konten.', self.open_settings)
+        self.settings_button.setAutoDefault(False)
+        root.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignLeft)
 
     def _build_transfer_settings(self):
         form = self.settings_dialog.transfer_form
@@ -181,9 +206,11 @@ class DashboardParts:
         self.account_new = _button("Konto hinzufügen", slot=self.new_account)
         self.account_remove = _button('Konto entfernen …', slot=self.remove_account)
         self.hardware = QLineEdit()
+        self.hardware.setToolTip("Wird automatisch erzeugt und nur bei Bedarf geändert.")
         self.refresh = QLineEdit()
         self.refresh.setEchoMode(QLineEdit.EchoMode.Password)
-        self.refresh.setPlaceholderText('Gespeichert – nur zum Ersetzen eintippen')
+        self.refresh.setPlaceholderText('Gespeichert – nur bei Bedarf ersetzen')
+        self.refresh.setToolTip("Nur nötig, wenn die Anmeldung nicht funktioniert.")
         self.logout_button = _button('Abmelden', 'Löscht den gespeicherten Zugang dieses Kontos.', self.logout)
         self.partner = _combo(
             [(PARTNERS[pid]["name"], pid) for pid in sorted(PARTNERS)],
@@ -191,16 +218,16 @@ class DashboardParts:
             "wird er beim Anmelden aus dem Token gelesen.",
             slot=self._partner_selected, activated=self._partner_selected)
         for label, widget in (
-                ("Aktives Konto", self.account_select), ("", self.account_new),
-                ("Buchhändler (aus dem Token)", self.partner),
-                ("Geräte-ID (automatisch)", self.hardware),
-                ("Zugangstoken (nur bei Problemen ändern)", self.refresh)):
+                ("Aktives Konto", self.account_select), ("", self.account_new)):
             form.addRow(label, widget)
-        # Anmeldung und Konto entfernen stehen getrennt am Ende.
-        divider = QFrame()
-        divider.setFrameShape(QFrame.Shape.HLine)
-        divider.setFrameShadow(QFrame.Shadow.Sunken)
-        form.addRow(divider)
+        form.addRow(divider())
+        form.addRow(_section_label("Erweiterte Angaben"))
+        for label, widget in (
+                ("Buchhändler", self.partner),
+                ("Geräte-ID", self.hardware),
+                ("Zugangstoken", self.refresh)):
+            form.addRow(label, widget)
+        form.addRow(divider())
         form.addRow("", self.logout_button)
         form.addRow("", self.account_remove)
 

@@ -4,11 +4,12 @@ import re
 from collections import namedtuple
 from typing import NamedTuple
 
-from qt.core import (QCheckBox, QComboBox, QDialog, QEvent, QFileDialog, QFrame, QGroupBox, QTimer,
+from qt.core import (QCheckBox, QComboBox, QDialog, QEvent, QFileDialog, QTimer,
                      QHBoxLayout, QHeaderView, QItemSelectionModel, QLabel,
                      QMenu, QMessageBox, QPushButton, QScrollArea, QStyledItemDelegate,
                      QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, Qt)
-from .ui_common import OPEN_POINTS_TEXT, SYNC_BUTTON_TEXT, _set_enabled, gui_guard, start_call
+from .ui_common import (OPEN_POINTS_TEXT, SYNC_BUTTON_TEXT, _set_enabled,
+                        divider, gui_guard, scale_font, start_call)
 from .planning import plural
 from calibre.gui2 import error_dialog, info_dialog
 from .comparison import comparison_sort_key
@@ -186,7 +187,7 @@ class _CellCheckDelegate(QStyledItemDelegate):
 class InventoryDialog(QDialog):
     """Bestandsvergleich: pro Buch drei Aktionen zum Auswählen.
 
-    Links stehen **Upload** (Datei), **Metadaten** (Titel, Autor und ISBN)
+    Links stehen **Upload** (Datei), **Buchangaben** (Titel, Autor und ISBN)
     oder **Lesestatus**. Die Spalten **Calibre** und **tolino** zeigen
     den Bestand; **Hinweis** erklärt die Zeile. Technische Angaben und
     Sammelaktionen sind getrennt erreichbar.
@@ -235,10 +236,11 @@ class InventoryDialog(QDialog):
 
     IGNORED_TOOLTIP = 'In Calibre ignoriert (%s) – wird nicht abgeglichen.' % TOLINO_IGNORE_COLUMN
     DELETE_TOOLTIP = 'Zum Löschen aus tolino markiert – zuerst «Löschmarkierung aufheben».'
-    INTRO_TEXT = ("Wähle pro Buch: Upload (Buchdatei), Buchangaben "
-                  "(Titel, Autor, ISBN) oder Lesestatus. Unklare Fälle "
-                  "klärst du unter «Offene Punkte klären». Übertragen wird "
-                  "erst mit «Änderungen synchronisieren».")
+    TITLE_TEXT = "Calibre mit tolino vergleichen"
+    INTRO_TIP = ("Wähle pro Buch: Upload (Buchdatei), Buchangaben "
+                 "(Titel, Autor, ISBN) oder Lesestatus. Unklare Fälle "
+                 "klärst du unter «Offene Punkte klären». Übertragen wird "
+                 "erst mit «Änderungen synchronisieren».")
 
     # (Label, Methode, feste Argumente, Prädikat): EINE Tabelle für Menü,
     # Sichtbarkeit und Ausführung.
@@ -276,7 +278,7 @@ class InventoryDialog(QDialog):
 
     @staticmethod
     def default_actions(row):
-        """Vorschläge für Upload und Metadaten dieser Zeile.
+        """Vorschläge für Upload und Buchangaben dieser Zeile.
 
         Unsichere Zuordnungen bleiben unverändert, da ein Upload Duplikate
         erzeugen könnte. Bücher ohne passendes Upload-Format erhalten keinen
@@ -295,7 +297,7 @@ class InventoryDialog(QDialog):
     def __init__(self, rows, parent=None, client_factory=None, options=None,
                  on_pair=None):
         QDialog.__init__(self, parent)
-        self.setWindowTitle("Bibliothek vergleichen")
+        self.setWindowTitle(self.TITLE_TEXT)
         self.client_factory = client_factory
         self.on_pair = on_pair
         # Eine Anmeldung fuer das ganze Fenster: jede Aktion loggte sonst neu
@@ -329,30 +331,27 @@ class InventoryDialog(QDialog):
         self.rows = sorted(self.rows, key=comparison_sort_key)
 
     def _build_header(self, layout):
-        intro = QLabel(self.INTRO_TEXT)
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-
+        heading = QLabel(self.TITLE_TEXT)
+        heading.setToolTip(self.INTRO_TIP)
+        scale_font(heading, 1.25, bold=True)
+        layout.addWidget(heading)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
-
         count = int(self.options.get("automatic") or 0)
         note = ("Serien werden als Sammlungen in tolino übernommen (%d offen)." % count
                 if count else "")
+        if not note and any(not row["read"].known for row in self.rows):
+            note = 'Lesestatus unbekannt: konnte nicht geladen werden und wird nicht verändert.'
+        if not note and self.options.get("ignore_column") is False:
+            note = ("Spalte %s (Ja/Nein) anlegen: so markierte Bücher werden "
+                    "nicht hochgeladen." % TOLINO_IGNORE_COLUMN)
         self.note = QLabel(note)
         self.note.setWordWrap(True)
-        if not self.note.text() and any(
-                not row["read"].known for row in self.rows):
-            self.note.setText('Lesestatus unbekannt: konnte nicht geladen werden und wird nicht verändert.')
-        if not self.note.text() and self.options.get("ignore_column") is False:
-            self.note.setText(
-                "Spalte %s (Ja/Nein) anlegen: so markierte Bücher werden "
-                "nicht hochgeladen." % TOLINO_IGNORE_COLUMN)
+        self.note.setVisible(bool(note))
         layout.addWidget(self.note)
 
     def _build_toolbar(self, layout):
-        helpers = QHBoxLayout()
         self.group_filter = QComboBox()
         for label, key in self.GROUP_FILTERS:
             self.group_filter.addItem(label, key)
@@ -360,26 +359,25 @@ class InventoryDialog(QDialog):
         self.group_filter.currentIndexChanged.connect(self._apply_group_filter)
         self.recommend = QPushButton("Vorschläge übernehmen")
         self.recommend.setToolTip('Wählt Upload oder Buchangaben für eindeutig zugeordnete Bücher.')
+        self.recommend.setFlat(True)
         self.clear_selection = QPushButton("Auswahl aufheben")
         self.clear_selection.setToolTip('Setzt alle Auswahlen zurück. Nichts wird verändert.')
+        self.clear_selection.setFlat(True)
         self.solve_button = QPushButton(OPEN_POINTS_TEXT)
-        self.solve_button.setToolTip(
-            'Zeigt offene Fälle: Bücher zuordnen, Buchangaben oder '
-            'Buchdateien prüfen, doppelte oder weitere tolino-Kopien.')
+        self.solve_button.setToolTip('Zeigt offene Fälle: Bücher zuordnen, Buchangaben oder Buchdateien prüfen, doppelte oder weitere tolino-Kopien.')
         self.row_actions = QPushButton("Aktionen für markierte Bücher …")
         self.row_actions.setToolTip('Zeilen mit Strg-/Shift-Klick markieren; alle mit Strg+A.')
-        helpers.addWidget(QLabel("Anzeigen"))
-        helpers.addWidget(self.group_filter)
-        helpers.addStretch(1)
-        helpers.addWidget(self.row_actions)
-        layout.addLayout(helpers)
-        # Zweite Zeile: bei schmalem Fenster bleibt jede Beschriftung lesbar.
-        actions = QHBoxLayout()
-        actions.addWidget(self.solve_button)
-        actions.addWidget(self.recommend)
-        actions.addWidget(self.clear_selection)
-        actions.addStretch(1)
-        layout.addLayout(actions)
+        tools = QHBoxLayout()
+        tools.addWidget(self.group_filter)
+        tools.addWidget(self.row_actions)
+        tools.addStretch(1)
+        tools.addWidget(self.solve_button)
+        layout.addLayout(tools)
+        more = QHBoxLayout()
+        more.addWidget(self.recommend)
+        more.addWidget(self.clear_selection)
+        more.addStretch(1)
+        layout.addLayout(more)
 
     def _build_table(self, layout):
         self.table = QTableWidget(0, len(self.HEADERS))
@@ -389,6 +387,9 @@ class InventoryDialog(QDialog):
         self.table.setHorizontalHeaderLabels(self.HEADERS)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.verticalHeader().setVisible(False)
         for index, column in enumerate(self.COLUMNS):
             self.table.horizontalHeaderItem(index).setToolTip(column.tooltip)
         # Spaltenkopf-Klick sortiert; QTableWidget-eigenes Sortieren zoege die
@@ -396,32 +397,32 @@ class InventoryDialog(QDialog):
         self._sort_column = 0
         self._sort_descending = False
         table_header = self.table.horizontalHeader()
+        scale_font(table_header, bold=True)
         table_header.setSortIndicatorShown(True)
         table_header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
         table_header.sectionClicked.connect(self._sort_by_column)
         self.table.itemChanged.connect(self._item_changed)
         self._rebuild_table(self.rows, resize_columns=True)
-        layout.addWidget(self.table)
+        layout.addWidget(self.table, 1)
 
     def _build_footer(self, layout):
         self.action_feedback = QLabel()
         self.action_feedback.setWordWrap(True)
+        self.action_feedback.setVisible(False)
         layout.addWidget(self.action_feedback)
-
         self.technical_toggle = QCheckBox('Technische Details anzeigen (ISBN, tolino-ID, UUID)')
         self.technical_toggle.setToolTip("Zeigt ISBN, tolino-ID und UUID.")
         self.technical_toggle.toggled.connect(self._toggle_technical_columns)
         layout.addWidget(self.technical_toggle)
         self._apply_technical_visibility()
-
         buttons = QHBoxLayout()
         self.confirm = QPushButton(SYNC_BUTTON_TEXT)
         self.confirm.setToolTip("Überträgt die ausgewählten Änderungen.")
+        scale_font(self.confirm, bold=True)
         cancel = QPushButton("Abbrechen")
         cancel.setToolTip(
-            "Schliesst das Vergleichsfenster, ohne die vorgemerkten "
-            "Änderungen zu übertragen. Bereits gespeicherte Zuordnungen "
-            "bleiben gespeichert.")
+            "Schliesst das Vergleichsfenster, ohne die vorgemerkten Änderungen zu übertragen. "
+            "Bereits gespeicherte Zuordnungen bleiben gespeichert.")
         self.confirm.clicked.connect(self.accept)
         cancel.clicked.connect(self.reject)
         buttons.addWidget(self.confirm)
@@ -433,6 +434,10 @@ class InventoryDialog(QDialog):
         self.row_actions.clicked.connect(self.choose_row_action)
         self.solve_button.clicked.connect(self.solve_uncertain)
         self._update_summary()
+
+    def _set_feedback(self, text):
+        self.action_feedback.setText(text)
+        self.action_feedback.setVisible(bool(text))
 
     def _toggle_technical_columns(self, visible):
         self._technical_visible = bool(visible)
@@ -478,7 +483,7 @@ class InventoryDialog(QDialog):
             dialog.deleteLater()
         self._rebuild_table(self.rows)
         if feedback:
-            self.action_feedback.setText(feedback)
+            self._set_feedback(feedback)
 
     def clear_all_selection(self):
         """Auswahl und Löschmarkierungen in einem Schritt zurücksetzen."""
@@ -563,7 +568,7 @@ class InventoryDialog(QDialog):
         """Eine Stelle für alle Aktionen auf markierte Zeilen.
 
         Aktionen für markierte Bücher sind hier zusammengefasst; auch Upload,
-        Metadaten und Lesestatus sind verfügbar.
+        Buchangaben und Lesestatus sind verfügbar.
         """
         marked = self._marked_rows()
         if not marked: return
@@ -595,7 +600,7 @@ class InventoryDialog(QDialog):
         skipped = len(marked) - changed
         self._update_summary()
         if not changed:
-            self.action_feedback.setText("")
+            self._set_feedback("")
             count = skipped or len(marked)
             QMessageBox.information(self, "Nichts geändert",
                   "Nichts geändert: %d markierte %s %s."
@@ -604,7 +609,7 @@ class InventoryDialog(QDialog):
         feedback = "%s für %d von %d markierten Büchern%s." % (
             self.ACTION_LABELS.get((key, bool(value)), "Aktion ausgeführt"),
             changed, len(marked), "; %d übersprungen" % skipped if skipped else "")
-        self.action_feedback.setText(feedback)
+        self._set_feedback(feedback)
 
     def _set_row_choice(self, index, key, value, caps=None):
         self._fill_remaining_rows()
@@ -667,8 +672,7 @@ class InventoryDialog(QDialog):
             # Eine deaktivierte Aktion nie angehakt zeigen -- sonst sähe eine
             # ignorierte oder zum Löschen markierte Zeile ausgewählt aus.
             item.setCheckState(Qt.CheckState.Checked if row_choice(row, key) and enabled else Qt.CheckState.Unchecked)
-            if (key == "upload" and row.get("match_reason") in
-                    ("title_only", "ambiguous")):
+            if key == "upload" and row.get("match_reason") in ("title_only", "ambiguous"):
                 tooltip = "Kann ein Duplikat erzeugen."
             item.setToolTip(
                 self.IGNORED_TOOLTIP if ignored
@@ -678,24 +682,22 @@ class InventoryDialog(QDialog):
             self.table.setItem(row_index, column, item)
 
     def _row_display_values(self, row, has_book, in_cloud):
-        explanation = str(row.get("explanation", "") or "")
+        notes = [str(row.get("explanation", "") or "")]
         if in_cloud and not row["read"].known:
-            explanation = (explanation + " Lesestatus unbekannt.").strip()
+            notes.append("Lesestatus unbekannt.")
         elif in_cloud and has_book and row.get("read_column"):
             local = row["read"].local
-            note = ("Calibre-Lesestatus: leer." if local is None
-                    else "Calibre-Lesestatus: %s." % (
-                        "gelesen" if local else "ungelesen"))
-            explanation = (explanation + " " + note).strip()
+            notes.append("Calibre-Lesestatus: leer." if local is None
+                         else "Calibre-Lesestatus: %s." % (
+                             "gelesen" if local else "ungelesen"))
         if _IS_DELETED(row):
-            explanation = (explanation + " Wird beim Start aus tolino gelöscht.").strip()
+            notes.append("Wird beim Start aus tolino gelöscht.")
         progress = row.get("progress")
-        progress_text = (progress.text if progress is not None else "")
         return (
-            "✓" if has_book else "",
-            "✓" if in_cloud else "",
-            row.get("title", ""), row.get("authors", ""), explanation,
-            progress_text,
+            "✓" if has_book else "", "✓" if in_cloud else "",
+            row.get("title", ""), row.get("authors", ""),
+            " ".join(part for part in notes if part),
+            progress.text if progress is not None else "",
             row.get("isbn", ""), row.get("tolino_id", ""), row.get("uuid", ""),
         )
 
@@ -784,18 +786,15 @@ class InventoryDialog(QDialog):
     def _size_columns(self):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(self.HINT_COLUMN, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(self.TITLE_COLUMN, QHeaderView.ResizeMode.Interactive)
-        header.resizeSection(self.TITLE_COLUMN, 160)
-        header.setSectionResizeMode(self.AUTHORS_COLUMN, QHeaderView.ResizeMode.Interactive)
-        header.resizeSection(self.AUTHORS_COLUMN, 90)
-        # Aktions- und Ortsmarkierungen brauchen nur das Kästchen; die
-        # Kopfzeile «Metadaten» braucht etwas mehr Platz.
+        interactive = QHeaderView.ResizeMode.Interactive
         for column in range(self.TITLE_COLUMN):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
-            header.resizeSection(column, 80)
-        header.resizeSection(self.ACTION_KEYS.index("metadata"), 120)
-        # Nach einem Neuaufbau gilt sonst wieder die schmale Standardbreite,
-        # bis das Fenster erneut in der Grösse verändert wird.
+            header.setSectionResizeMode(column, interactive)
+            header.resizeSection(
+                column, 120 if column == self.ACTION_KEYS.index("metadata") else 80)
+        for column, width in ((self.TITLE_COLUMN, 160),
+                              (self.AUTHORS_COLUMN, 90)):
+            header.setSectionResizeMode(column, interactive)
+            header.resizeSection(column, width)
         self._fit_title_column()
 
     def _fit_title_column(self):
@@ -860,35 +859,35 @@ class InventoryDialog(QDialog):
 
     def _update_summary(self, *_args):
         counts = self._selection_counts()
-        uploads = counts["uploads"]
-        metadata = counts["metadata"]
-        marked_read = counts["read"]
-        marked_unread = counts["unread"]
+        uploads, metadata = counts["uploads"], counts["metadata"]
+        marked_read, marked_unread = counts["read"], counts["unread"]
         deletions = counts["deletions"]
-        changes = marked_read + marked_unread
-        summary = self.summary
-        if summary is not None:
-            summary_text = (
-                "Ausgewählt: %d %s · %d Buchangaben · %d Lesestatus"
-                % (uploads, plural(uploads, "Upload", "Uploads"),
-                   metadata, changes))
-            if changes:
-                summary_text += ' (davon %d gelesen, %d ungelesen)' % (marked_read, marked_unread)
-            if deletions:
-                summary_text += ' · %d %s' % (deletions, plural(deletions, 'Löschung', 'Löschungen'))
-            summary.setText(summary_text)
+        changes, total = marked_read + marked_unread, counts["work"]
+        open_points = open_point_count(self.rows)
+        if self.summary is not None:
+            books = len(self.rows)
+            parts = [
+                "%d %s" % (books, plural(books, "Buch", "Bücher")),
+                "%d %s ausgewählt" % (total, plural(total, "Änderung", "Änderungen")),
+            ]
+            if open_points:
+                parts.append("%d offene %s" % (
+                    open_points, plural(open_points, "Punkt", "Punkte")))
+            self.summary.setText("  ·  ".join(parts))
+            self.summary.setToolTip(
+                "Uploads: %d · Buchangaben: %d · Lesestatus: %d "
+                "(davon %d gelesen, %d ungelesen) · Löschungen: %d"
+                % (uploads, metadata, changes, marked_read, marked_unread, deletions))
         solve = getattr(self, "solve_button", None)
         if solve is not None:
-            open_points = open_point_count(self.rows)
             solve.setText("%s (%d)" % (OPEN_POINTS_TEXT, open_points)
                           if open_points else OPEN_POINTS_TEXT)
             solve.setEnabled(open_points > 0)
-        confirm = self.confirm
-        if confirm is not None:
-            total = counts["work"]
-            confirm.setText("%s (%d)" % (SYNC_BUTTON_TEXT, total)
-                            if total else SYNC_BUTTON_TEXT)
-            confirm.setEnabled(total > 0 or self.automatic_actions_enabled())
+            scale_font(solve, bold=open_points > 0)
+        if self.confirm is not None:
+            self.confirm.setText("%s (%d)" % (SYNC_BUTTON_TEXT, total)
+                                 if total else SYNC_BUTTON_TEXT)
+            self.confirm.setEnabled(total > 0 or self.automatic_actions_enabled())
 
     # --- Cloud actions on the currently selected table row ---------------
 
@@ -1037,7 +1036,7 @@ class InventoryDialog(QDialog):
 
 
 def _metadata_differs(local, remote):
-    """Würde eine Metadaten-Aktualisierung aus Calibre etwas ändern?"""
+    """Würde eine Buchangaben-Aktualisierung aus Calibre etwas ändern?"""
     for field in ("title", "authors"):
         value = normalize_match_text(local.get(field))
         if value and value != normalize_match_text(remote.get(field)):
@@ -1089,30 +1088,24 @@ def _duplicate_groups(rows, claimed):
 
 def _other_copy_groups(rows, claimed):
     """Weitere tolino-Kopien: ohne Titel, nur in tolino, ohne Zuordnung."""
-    titleless = [row for row in rows
-                 if row.get("tolino_id")
-                 and not str(row.get("title") or "").strip()]
-    tolino_only = [row for row in rows
-                   if row.get("book_id") is None
-                   and row.get("status") == "only_tolino"
-                   and str(row.get("title") or "").strip()]
-    orphans = [row for row in rows
-               if row.get("book_id") is None
+    def title(row):
+        return str(row.get("title") or "").strip()
+    titleless = [row for row in rows if row.get("tolino_id") and not title(row)]
+    tolino_only = [row for row in rows if row.get("book_id") is None
+                   and row.get("status") == "only_tolino" and title(row)]
+    orphans = [row for row in rows if row.get("book_id") is None
                and row.get("status") == "review"
                and str(row.get("tolino_id") or "") not in claimed]
     seen = set()
     result = []
     for title, hint, members in (
             ("Kopien ohne Titel in tolino",
-             "Diese Kopien lassen sich keinem Buch zuordnen. Merke sie "
-             "zum Löschen vor, wenn du sie nicht brauchst.", titleless),
+             "Lassen sich keinem Buch zuordnen.", titleless),
             ("Nur in tolino",
-             "Diese Kopien sind nur in tolino. Du kannst sie im "
-             "Vergleichsfenster herunterladen oder zum Löschen vormerken.",
-             tolino_only),
+             "Nur in tolino – im Vergleichsfenster herunterladen oder hier "
+             "löschen vormerken.", tolino_only),
             ("Weitere tolino-Kopien",
-             "Diesen Kopien ist kein Calibre-Buch zugeordnet. Du kannst "
-             "sie behalten oder zum Löschen vormerken.", orphans)):
+             "Keinem Calibre-Buch zugeordnet.", orphans)):
         members = [row for row in members if id(row) not in seen]
         seen.update(id(row) for row in members)
         if members:
@@ -1133,10 +1126,8 @@ def open_point_count(rows):
 class ProblemDialog(QDialog):
     """Dialog «Offene Punkte klären»: Entscheidungen zum Vergleich.
 
-    Bücher zuordnen, Buchangaben oder Buchdateien prüfen und doppelte oder
-    weitere tolino-Kopien zum Löschen vormerken. Zuordnungen werden sofort
-    gespeichert; Übertragungen und Löschungen starten erst mit
-    «Änderungen synchronisieren».
+    Zuordnungen werden sofort gespeichert; Übertragungen und Löschungen
+    starten erst mit «Änderungen synchronisieren».
     """
 
     def __init__(self, rows, on_pair=None, parent=None):
@@ -1147,15 +1138,14 @@ class ProblemDialog(QDialog):
         self.rows = rows
         self.on_pair = on_pair
         self._cards = 0
+        self._sections = []
         layout = QVBoxLayout(self)
-        intro = QLabel(
-            "Ordne Bücher zu, prüfe abweichende Buchangaben oder "
-            "Buchdateien und merke doppelte oder unerwünschte tolino-Kopien "
-            "zum Löschen vor. Zuordnungen werden sofort gespeichert; "
-            "hochgeladen, aktualisiert oder gelöscht wird erst mit "
-            "«Änderungen synchronisieren».")
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
+        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setSpacing(8)
+        self._text(layout,
+            "Entscheide, wie Calibre und tolino zusammengeführt werden. "
+            "Zuordnungen werden sofort gespeichert; Übertragungen und "
+            "Löschungen starten erst mit «Änderungen synchronisieren».")
         self.feedback = QLabel()
         self.feedback.setWordWrap(True)
         layout.addWidget(self.feedback)
@@ -1179,38 +1169,53 @@ class ProblemDialog(QDialog):
         self._populate()
 
     @staticmethod
-    def _copy_label(row):
+    def _copy_label(row, isbn=True):
         parts = [str(row.get("title") or "Ohne Titel")]
         if str(row.get("authors") or "").strip():
             parts.append(str(row.get("authors")))
-        if str(row.get("isbn") or "").strip():
+        if isbn and str(row.get("isbn") or "").strip():
             parts.append("ISBN %s" % row.get("isbn"))
         return " · ".join(parts)
 
-    def _add_group(self, title):
-        """Nativen Abschnitt nur für vorhandene Fälle anlegen."""
-        box = QGroupBox(title)
+    @classmethod
+    def _remote_label(cls, row):
+        return cls._copy_label({
+            "title": row.get("remote_title"), "authors": row.get("remote_authors"),
+            "isbn": row.get("remote_isbn")})
+
+    def _add_section(self, title):
+        """Abschnitt mit Überschrift und Trennlinie, nur bei Inhalt."""
+        box = QWidget()
         policy = box.sizePolicy()
         policy.setHeightForWidth(True)
         box.setSizePolicy(policy)
         layout = QVBoxLayout(box)
-        layout.setSpacing(8)
+        layout.setContentsMargins(8, 4, 4, 10)
+        layout.setSpacing(6)
+        layout.addWidget(scale_font(QLabel(title), bold=True))
+        layout.addWidget(divider())
         self.body_layout.addWidget(box)
+        self._sections.append(title)
         return layout
 
     @staticmethod
     def _separate(layout):
-        """Dünne Trennlinie zwischen zwei Fällen desselben Abschnitts."""
-        if layout.count():
-            divider = QFrame()
-            divider.setFrameShape(QFrame.Shape.HLine)
-            divider.setFrameShadow(QFrame.Shadow.Sunken)
-            layout.addWidget(divider)
+        """Dezente Linie zwischen zwei Fällen desselben Abschnitts."""
+        if layout.count() > 2:
+            layout.addWidget(divider())
 
     @staticmethod
     def _text(layout, text):
         label = QLabel(text)
         label.setWordWrap(True)
+        layout.addWidget(label)
+        return label
+
+    @staticmethod
+    def _heading(layout, text):
+        label = QLabel(text)
+        label.setWordWrap(True)
+        scale_font(label, bold=True)
         layout.addWidget(label)
         return label
 
@@ -1221,6 +1226,14 @@ class ProblemDialog(QDialog):
             row.addWidget(button)
         row.addStretch(1)
         layout.addLayout(row)
+
+    @staticmethod
+    def _action_button(text, tip, handler, enabled=True):
+        button = QPushButton(text)
+        button.setToolTip(tip)
+        button.setEnabled(bool(enabled))
+        button.clicked.connect(lambda _checked=False, call=handler: call())
+        return button
 
     def _clear_body(self):
         while self.body_layout.count():
@@ -1261,15 +1274,12 @@ class ProblemDialog(QDialog):
         return self._owner_titles.get(str(tolino_id or ""), "")
 
     def _delete_button(self, row):
-        button = QPushButton("Doch behalten" if _IS_DELETED(row)
-                             else "Löschen vormerken")
-        if _IS_DELETED(row):
-            button.setToolTip('Hebt die Löschmarkierung wieder auf.')
-        else:
-            button.setToolTip('Merkt diese tolino-Kopie zum Löschen vor. Gelöscht wird erst mit «Änderungen synchronisieren».')
-        button.clicked.connect(
-            lambda _checked=False, target=row: self.toggle_delete(target))
-        return button
+        marked = _IS_DELETED(row)
+        return self._action_button(
+            "Doch behalten" if marked else "Löschen vormerken",
+            'Hebt die Löschmarkierung wieder auf.' if marked else
+            'Merkt diese tolino-Kopie zum Löschen vor. Gelöscht wird erst mit «Änderungen synchronisieren».',
+            lambda: self.toggle_delete(row))
 
     def _add_copy_line(self, layout, row, note=""):
         line = QHBoxLayout()
@@ -1282,7 +1292,7 @@ class ProblemDialog(QDialog):
     def _populate(self):
         self._clear_body()
         self._rebuild_index()
-        self._cards = 0
+        self._cards, self._sections = 0, []
         self._add_assignment_cards()
         self._add_review_cards()
         self._add_duplicate_cards()
@@ -1290,9 +1300,7 @@ class ProblemDialog(QDialog):
         if not self._cards:
             self._text(self.body_layout, "Keine offenen Punkte.")
         self.body_layout.addStretch(1)
-        # Neuaufbau sofort vermessen: sonst bleibt der Scrollbereich bis zum
-        # nächsten Layoutlauf auf der alten Höhe und die Abschnitte
-        # überlappen oder werden abgeschnitten.
+        # Sofort vermessen, sonst bleibt der Scrollbereich auf alter Höhe.
         self._relayout()
         QTimer.singleShot(0, self._relayout)
 
@@ -1313,168 +1321,139 @@ class ProblemDialog(QDialog):
         for row in _pairing_rows(self.rows):
             candidates = self._candidate_rows(row)
             if candidates:
-                layout = layout or self._add_group("Bücher zuordnen")
-                self._separate(layout)
+                layout = layout or self._add_section("Bücher zuordnen")
                 self._add_pairing_case(layout, row, candidates)
                 self._cards += 1
             elif not (row.get("match_reason") == "conflict"
                       and row.get("tolino_id")):
-                layout = layout or self._add_group("Bücher zuordnen")
-                self._separate(layout)
+                layout = layout or self._add_section("Bücher zuordnen")
                 self._add_fallback_case(layout, row)
                 self._cards += 1
 
     def _add_pairing_case(self, layout, row, candidates):
-        self._text(layout, "Calibre-Buch: %s" % self._copy_label(row))
-        self._text(layout,
-            "Wähle die tolino-Kopie, die dasselbe Buch ist. Die "
-            "Zuordnung wird sofort gespeichert.")
+        self._separate(layout)
+        self._heading(layout, self._copy_label(row, isbn=False))
+        reason = ("Mehrere tolino-Kopien passen." if row.get("match_reason") == "ambiguous"
+                  else "Nur der Titel stimmt überein.")
+        self._text(layout, reason + " Die Zuordnung wird sofort gespeichert.")
         combo = QComboBox()
         for candidate in candidates:
             combo.addItem(self._copy_label(candidate),
                           str(candidate.get("tolino_id") or ""))
         layout.addWidget(combo)
-        connect = QPushButton("Buch zuordnen")
-        connect.setToolTip(
+        connect = self._action_button(
+            "Buch zuordnen",
             'Ordnet dieses Calibre-Buch der gewählten tolino-Kopie zu. '
-            'Die Zuordnung wird sofort gespeichert.')
-        if valid_book_uuid(row.get("uuid")):
-            connect.clicked.connect(
-                lambda _checked=False, target=row, choice=combo:
-                self.pair(target, choice.currentData()))
-        else:
-            connect.setEnabled(False)
-            self._text(layout,
-                "Dieses Calibre-Buch hat keine gültige UUID und kann "
-                "nicht dauerhaft zugeordnet werden.")
+            'Die Zuordnung wird sofort gespeichert.',
+            lambda: self.pair(row, combo.currentData()),
+            valid_book_uuid(row.get("uuid")))
+        if not valid_book_uuid(row.get("uuid")):
+            self._text(layout, "Dieses Calibre-Buch hat keine gültige UUID und kann nicht dauerhaft zugeordnet werden.")
         self._button_row(layout, connect)
 
     def _add_fallback_case(self, layout, row):
-        self._text(layout, "Calibre-Buch: %s" % self._copy_label(row))
-        self._text(layout,
-            "Keine passende Buchkopie gefunden. Du kannst das Buch als "
-            "neue Kopie hochladen.")
-        upload = QPushButton("Als neues Buch hochladen")
-        upload.setEnabled(bool(row_capabilities(row)["upload"]))
-        upload.setToolTip(
-            'Lädt die Calibre-Datei als neue Kopie hoch.'
-            if row_capabilities(row)["upload"] else
-            'Kein Buchformat aus den Upload-Formaten vorhanden.')
-        upload.clicked.connect(lambda _checked=False, target=row:
-                               self.fallback_upload(target))
+        self._separate(layout)
+        self._heading(layout, self._copy_label(row, isbn=False))
+        self._text(layout, "Keine passende Buchkopie gefunden.")
+        caps = row_capabilities(row)
+        upload = self._action_button(
+            "Als neues Buch hochladen",
+            'Lädt die Calibre-Datei als neue Kopie hoch.' if caps["upload"]
+            else 'Kein Buchformat aus den Upload-Formaten vorhanden.',
+            lambda: self.fallback_upload(row), caps["upload"])
         self._button_row(layout, upload)
 
     def _add_review_cards(self):
         layout = None
         for row in _pairing_rows(self.rows):
             if self._candidate_rows(row): continue
-            if not (row.get("match_reason") == "conflict"
-                    and row.get("tolino_id")):
+            if not (row.get("match_reason") == "conflict" and row.get("tolino_id")):
                 continue
-            layout = layout or self._add_group(
+            layout = layout or self._add_section(
                 "Buchangaben und Buchdateien prüfen")
-            self._separate(layout)
             self._add_conflict_case(layout, row)
             self._cards += 1
         for row in _action_rows(self.rows):
-            layout = layout or self._add_group(
+            layout = layout or self._add_section(
                 "Buchangaben und Buchdateien prüfen")
-            self._separate(layout)
             self._add_action_case(layout, row)
             self._cards += 1
 
     def _add_conflict_case(self, layout, row):
-        self._text(layout, "Calibre: %s" % self._copy_label(row))
-        self._text(layout, "tolino: %s" % self._copy_label({
-            "title": row.get("remote_title"),
-            "authors": row.get("remote_authors"),
-            "isbn": row.get("remote_isbn")}))
+        self._separate(layout)
+        self._heading(layout, self._copy_label(row, isbn=False))
         self._text(layout,
-            "Gleiches Buch, andere Angaben. «Buchangaben übernehmen» "
-            "aktualisiert Titel, Autor und ISBN in tolino. «Buch hochladen» "
-            "ersetzt die tolino-Kopie durch die Calibre-Datei.")
+            "Die Angaben unterscheiden sich zwischen Calibre und tolino.")
+        self._text(layout, "Calibre: %s" % self._copy_label(row))
+        self._text(layout, "tolino: %s" % self._remote_label(row))
+        self._text(layout, "Buch hochladen ersetzt die tolino-Kopie; Lesestatus, Lesefortschritt und Sammlungen gehen verloren.")
         caps = row_capabilities(row)
-        meta = QPushButton("Buchangaben übernehmen")
-        meta.setToolTip('Übernimmt Titel, Autor und ISBN aus Calibre in die tolino-Kopie.')
-        meta.setEnabled(bool(caps["metadata"]))
-        meta.clicked.connect(lambda _checked=False, target=row:
-                             self.apply_metadata(target))
-        upload = QPushButton("Buch hochladen")
-        upload.setToolTip('Lädt die Calibre-Datei hoch und ersetzt die tolino-Kopie.'
-                          if caps["upload"] else
-                          'Kein Buchformat aus den Upload-Formaten vorhanden.')
-        upload.setEnabled(bool(caps["upload"]))
-        upload.clicked.connect(lambda _checked=False, target=row:
-                               self.apply_upload(target))
+        meta = self._action_button(
+            "Buchangaben übernehmen",
+            'Übernimmt Titel, Autor und ISBN aus Calibre in die tolino-Kopie.',
+            lambda: self.apply_metadata(row), caps["metadata"])
+        upload = self._action_button(
+            "Buch hochladen",
+            'Lädt die Calibre-Datei hoch und ersetzt die tolino-Kopie.'
+            if caps["upload"] else
+            'Kein Buchformat aus den Upload-Formaten vorhanden.',
+            lambda: self.apply_upload(row), caps["upload"])
         self._button_row(layout, meta, upload)
 
     def _add_action_case(self, layout, row):
         if row.get("status") == "new_in_calibre":
-            self._add_upload_case(
-                layout, row, "Noch nicht in tolino – kann hochgeladen werden.")
-        elif (row.get("file_changed")
-                or row.get("manual_action") == "upload"):
-            self._add_upload_case(
-                layout, row,
-                "Buchdatei unterscheidet sich – Hochladen lädt die neue "
-                "Datei und ersetzt die tolino-Kopie."
-                if row.get("file_changed") else
-                "Die Calibre-Datei ersetzt die tolino-Kopie.")
+            hint = "Noch nicht in tolino."
+        elif row.get("file_changed") or row.get("manual_action") == "upload":
+            hint = (("Die Buchdatei unterscheidet sich. " if row.get("file_changed") else "")
+                    + "Hochladen ersetzt die tolino-Kopie; Lesestatus, Lesefortschritt und Sammlungen gehen verloren.")
         else:
             self._add_metadata_case(layout, row)
+            return
+        self._add_upload_case(layout, row, hint)
 
     def _add_upload_case(self, layout, row, hint):
-        self._text(layout, "Calibre-Buch: %s" % self._copy_label(row))
+        self._separate(layout)
+        self._heading(layout, self._copy_label(row, isbn=False))
+        self._text(layout, hint)
         selected = bool(row.get("upload"))
-        state = ("Vorgemerkt: wird mit «Änderungen synchronisieren» "
-                 "hochgeladen." if selected
-                 else "Nicht vorgemerkt: wird nicht hochgeladen.")
-        self._text(layout, hint + " " + state)
-        button = QPushButton("Nicht hochladen" if selected
-                             else "Zum Hochladen vormerken")
-        button.setToolTip('Hebt die Upload-Auswahl auf.' if selected
-                          else 'Lädt die Calibre-Datei beim Synchronisieren in tolino hoch.')
-        button.setEnabled(bool(row_capabilities(row)["upload"]))
-        button.clicked.connect(
-            lambda _checked=False, target=row, enable=not selected:
-            self.set_upload(target, enable))
-        self._button_row(layout, button)
+        self._text(layout,
+            "Vorgemerkt: wird mit «Änderungen synchronisieren» hochgeladen."
+            if selected else "Nicht vorgemerkt: wird nicht hochgeladen.")
+        self._button_row(layout, self._action_button(
+            "Nicht hochladen" if selected else "Zum Hochladen vormerken",
+            'Hebt die Upload-Auswahl auf.' if selected
+            else 'Lädt die Calibre-Datei beim Synchronisieren in tolino hoch.',
+            lambda: self.set_upload(row, not selected),
+            row_capabilities(row)["upload"]))
 
     def _add_metadata_case(self, layout, row):
+        self._separate(layout)
+        self._heading(layout, self._copy_label(row, isbn=False))
+        self._text(layout, "Nur die Buchangaben unterscheiden sich.")
         self._text(layout, "Calibre: %s" % self._copy_label(row))
         if row.get("remote_title") is not None:
-            self._text(layout, "tolino: %s" % self._copy_label({
-                "title": row.get("remote_title"),
-                "authors": row.get("remote_authors"),
-                "isbn": row.get("remote_isbn")}))
+            self._text(layout, "tolino: %s" % self._remote_label(row))
         selected = bool(row.get("metadata"))
-        state = ("Vorgemerkt: Titel, Autor und ISBN werden mit «Änderungen "
-                 "synchronisieren» aktualisiert."
-                 if selected else
-                 "Nicht vorgemerkt: die tolino-Angaben bleiben unverändert.")
-        self._text(layout, "Nur die Buchangaben unterscheiden sich – ein "
-                           "erneuter Upload ist nicht nötig. " + state)
-        button = QPushButton("Nicht aktualisieren" if selected
-                             else "Buchangaben übernehmen")
-        button.setToolTip('Hebt die Auswahl für die Buchangaben auf.' if selected
-                          else 'Übernimmt Titel, Autor und ISBN aus Calibre in die tolino-Kopie.')
-        button.setEnabled(bool(row_capabilities(row)["metadata"]))
-        button.clicked.connect(
-            lambda _checked=False, target=row, enable=not selected:
-            self.set_metadata(target, enable))
-        self._button_row(layout, button)
+        self._text(layout,
+            "Vorgemerkt: Titel, Autor und ISBN werden mit «Änderungen "
+            "synchronisieren» aktualisiert."
+            if selected else
+            "Nicht vorgemerkt: die tolino-Angaben bleiben unverändert.")
+        self._button_row(layout, self._action_button(
+            "Nicht aktualisieren" if selected else "Buchangaben übernehmen",
+            'Hebt die Auswahl für die Buchangaben auf.' if selected
+            else 'Übernimmt Titel, Autor und ISBN aus Calibre in die tolino-Kopie.',
+            lambda: self.set_metadata(row, not selected),
+            row_capabilities(row)["metadata"]))
 
     def _add_duplicate_cards(self):
         groups = _duplicate_groups(self.rows, self._claimed)
         if not groups: return
-        layout = self._add_group("Doppelte Kopien in tolino")
-        self._text(layout,
-            "Wähle die Kopien, die du nicht mehr brauchst. «Löschen "
-            "vormerken» löscht nichts sofort; gelöscht wird erst mit "
-            "«Änderungen synchronisieren» und nach Bestätigung.")
+        layout = self._add_section("Doppelte Kopien in tolino")
+        self._text(layout, "Löschen vormerken löscht nichts sofort – erst mit «Änderungen synchronisieren» und nach Bestätigung.")
         for title, rows in groups:
             self._separate(layout)
-            self._text(layout, "Titel: «%s» (%d Kopien)" % (title, len(rows)))
+            self._heading(layout, "«%s» · %d Kopien" % (title, len(rows)))
             for row in rows:
                 owner = self._owner_title(str(row.get("tolino_id") or ""))
                 note = "Mit Calibre-Buch «%s» verbunden." % owner if owner else ""
@@ -1483,7 +1462,7 @@ class ProblemDialog(QDialog):
 
     def _add_other_cards(self):
         for title, hint, rows in _other_copy_groups(self.rows, self._claimed):
-            layout = self._add_group(title)
+            layout = self._add_section(title)
             self._text(layout, hint)
             for row in rows:
                 self._add_copy_line(layout, row)
@@ -1525,31 +1504,25 @@ class ProblemDialog(QDialog):
         if candidate is None or not self._save_pair(row, tolino_id):
             return False
         candidate_ids = [str(item) for item in (row.get("candidate_ids") or ())]
-        row["tolino_id"] = tolino_id
-        row["remote_title"] = candidate.get("title")
-        row["remote_authors"] = candidate.get("authors")
-        row["remote_isbn"] = candidate.get("isbn")
+        row.update(
+            tolino_id=tolino_id, remote_title=candidate.get("title"),
+            remote_authors=candidate.get("authors"), remote_isbn=candidate.get("isbn"),
+            progress=candidate.get("progress"), file_changed=False,
+            match_reason="manual", candidate_ids=[], stale_cloud_id="")
         row["read"].known = candidate["read"].known
         row["read"].cloud = candidate["read"].cloud
         row["read"].chosen = candidate["read"].cloud
-        row["progress"] = candidate.get("progress")
-        row["file_changed"] = False
-        row["match_reason"] = "manual"
-        row["candidate_ids"] = []
-        row["stale_cloud_id"] = ""
         if _metadata_differs(row, candidate):
             row["status"] = "changed"
             row["group"] = "action"
-            row["explanation"] = (
-                "Manuell zugeordnet. Titel, Autor oder ISBN weichen ab – "
-                "Buchangaben werden aus Calibre übernommen.")
+            row["explanation"] = ("Manuell zugeordnet. Titel, Autor oder ISBN weichen ab – "
+                                  "Buchangaben werden aus Calibre übernommen.")
             row["metadata"] = bool(row_capabilities(row)["metadata"])
             row["manual_action"] = "metadata"
         else:
             row["status"] = "identical"
             row["group"] = "unchanged"
-            row["explanation"] = (
-                "Manuell zugeordnet – keine Unterschiede in den geprüften Angaben.")
+            row["explanation"] = "Manuell zugeordnet – keine Unterschiede in den geprüften Angaben."
             row["metadata"] = False
             row["manual_action"] = ""
         row["upload"] = False
@@ -1561,6 +1534,11 @@ class ProblemDialog(QDialog):
             (row.get("title") or "Ohne Titel", self._copy_label(candidate)))
         self._populate()
         return True
+
+    def _mark_action(self, row, kind, status="changed"):
+        """Status, Gruppe und Herkunft einer vorgemerkten Aktion setzen."""
+        row.update(status=status, group="action", match_reason="manual",
+                   manual_action=kind)
 
     def _stage(self, row, upload, metadata, feedback, explanation=None):
         """Auswahl und Erklärung einer Zeile setzen und Ansicht erneuern."""
@@ -1574,38 +1552,28 @@ class ProblemDialog(QDialog):
         self._populate()
         return True
 
+    def _action_ready(self, row, kind, ensure_pair=True):
+        if not row_capabilities(row)[kind] or _IS_DELETED(row):
+            return False
+        return self._ensure_pair(row) if ensure_pair else True
+
     def apply_metadata(self, row):
         """Konflikt: Buchangaben aus Calibre in die tolino-Kopie übernehmen."""
-        if not row_capabilities(row)["metadata"] or _IS_DELETED(row):
-            return False
-        if not self._ensure_pair(row): return False
-        row["status"] = "changed"
-        row["group"] = "action"
-        row["match_reason"] = "manual"
-        row["manual_action"] = "metadata"
+        if not self._action_ready(row, "metadata"): return False
+        self._mark_action(row, "metadata")
         return self._stage(
             row, False, True,
-            "Vorgemerkt: Buchangaben von «%s» werden mit «Änderungen "
-            "synchronisieren» aktualisiert." % (row.get("title") or "Ohne Titel"),
-            "Vorgemerkt: Titel, Autor und ISBN werden aus Calibre in tolino "
-            "aktualisiert.")
+            "Vorgemerkt: Buchangaben von «%s» werden mit «Änderungen synchronisieren» aktualisiert." % (row.get("title") or "Ohne Titel"),
+            "Vorgemerkt: Titel, Autor und ISBN werden aus Calibre in tolino aktualisiert.")
 
     def apply_upload(self, row):
         """Konflikt: Calibre-Datei hochladen und die tolino-Kopie ersetzen."""
-        if not row_capabilities(row)["upload"] or _IS_DELETED(row):
-            return False
-        if not self._ensure_pair(row): return False
-        row["status"] = "changed"
-        row["group"] = "action"
-        row["match_reason"] = "manual"
-        row["manual_action"] = "upload"
+        if not self._action_ready(row, "upload"): return False
+        self._mark_action(row, "upload")
         return self._stage(
             row, True, False,
-            "Vorgemerkt: «%s» wird mit «Änderungen synchronisieren» "
-            "hochgeladen und ersetzt die tolino-Kopie." %
-            (row.get("title") or "Ohne Titel"),
-            "Vorgemerkt: Die Calibre-Datei wird hochgeladen und ersetzt die "
-            "tolino-Kopie.")
+            "Vorgemerkt: «%s» wird mit «Änderungen synchronisieren» hochgeladen und ersetzt die tolino-Kopie." % (row.get("title") or "Ohne Titel"),
+            "Vorgemerkt: Die Calibre-Datei wird hochgeladen und ersetzt die tolino-Kopie.")
 
     def set_upload(self, row, enabled):
         """Upload-Auswahl einer Meldung umschalten."""
@@ -1613,12 +1581,9 @@ class ProblemDialog(QDialog):
             return False
         title = row.get("title") or "Ohne Titel"
         if enabled:
-            return self._stage(
-                row, True, False,
-                "Vorgemerkt: «%s» wird mit «Änderungen synchronisieren» "
-                "hochgeladen." % title)
-        return self._stage(
-            row, False, None,
+            return self._stage(row, True, False,
+                "Vorgemerkt: «%s» wird mit «Änderungen synchronisieren» hochgeladen." % title)
+        return self._stage(row, False, None,
             "Nicht vorgemerkt: «%s» wird nicht hochgeladen." % title)
 
     def set_metadata(self, row, enabled):
@@ -1627,29 +1592,20 @@ class ProblemDialog(QDialog):
             return False
         title = row.get("title") or "Ohne Titel"
         if enabled:
-            return self._stage(
-                row, False, True,
-                "Vorgemerkt: Buchangaben von «%s» werden mit «Änderungen "
-                "synchronisieren» aktualisiert." % title)
-        return self._stage(
-            row, None, False,
+            return self._stage(row, False, True,
+                "Vorgemerkt: Buchangaben von «%s» werden mit «Änderungen synchronisieren» aktualisiert." % title)
+        return self._stage(row, None, False,
             "Nicht vorgemerkt: Buchangaben von «%s» bleiben unverändert." % title)
 
     def fallback_upload(self, row):
         """Zeile ohne passende tolino-Kopie als neue Kopie vormerken."""
-        if not row_capabilities(row)["upload"] or _IS_DELETED(row):
-            return False
-        row["status"] = "new_in_calibre"
-        row["group"] = "action"
-        row["manual_action"] = "upload"
-        row["match_reason"] = "manual"
+        if not self._action_ready(row, "upload", ensure_pair=False): return False
         row["candidate_ids"] = []
+        self._mark_action(row, "upload", status="new_in_calibre")
         return self._stage(
             row, True, False,
-            "Vorgemerkt: «%s» wird als neue Kopie hochgeladen." %
-            (row.get("title") or "Ohne Titel"),
-            "Keine passende Buchkopie gefunden – Buch wird als neue Kopie "
-            "hochgeladen.")
+            "Vorgemerkt: «%s» wird als neue Kopie hochgeladen." % (row.get("title") or "Ohne Titel"),
+            "Keine passende Buchkopie gefunden – Buch wird als neue Kopie hochgeladen.")
 
     def toggle_delete(self, row):
         """Löschmarkierung einer tolino-Kopie umschalten."""
@@ -1661,7 +1617,6 @@ class ProblemDialog(QDialog):
             if not _CAN_DELETE(row): return False
             _CLOUD_DELETE_SPECS[_DELETE_CLOUD].action(row)
             self.feedback.setText(
-                "Zum Löschen vorgemerkt: «%s». Gelöscht wird erst mit "
-                "«Änderungen synchronisieren»." % self._copy_label(row))
+                "Zum Löschen vorgemerkt: «%s». Gelöscht wird erst mit «Änderungen synchronisieren»." % self._copy_label(row))
         self._populate()
         return True

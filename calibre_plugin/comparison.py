@@ -419,7 +419,7 @@ def _local_comparison_row(book_id, metadata, remote, state, reserved,
             match_reason = override
         if ((status == "review" and match_reason == "conflict")
                 or status == "changed"):
-            # Für den Problemlöser: beide Fassungen nebeneinander zeigen.
+            # Für «Offene Punkte klären»: beide Fassungen nebeneinander zeigen.
             remote_fields = {"remote_title": remote_row["title"],
                              "remote_authors": remote_row["authors"],
                              "remote_isbn": remote_row["isbn"]}

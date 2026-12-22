@@ -7,7 +7,7 @@ derselben Stelle wie der Produktivcode.
 import contextlib
 import functools
 
-from qt.core import QObject, QThread, pyqtSignal
+from qt.core import QFrame, QObject, QThread, pyqtSignal
 
 
 def _widget_deleted(widget):
@@ -41,12 +41,31 @@ def gui_guard(function):
     return guarded
 
 
+def scale_font(widget, scale=1.0, bold=False):
+    """Systemschrift beibehalten, nur Grösse und Gewicht ableiten."""
+    font = widget.font()
+    if scale != 1.0 and font.pointSizeF() > 0:
+        font.setPointSizeF(font.pointSizeF() * scale)
+    elif scale != 1.0 and font.pixelSize() > 0:
+        font.setPixelSize(max(1, int(font.pixelSize() * scale)))
+    font.setBold(bool(bold))
+    widget.setFont(font)
+    return widget
+
+
+def divider():
+    frame = QFrame()
+    frame.setFrameShape(QFrame.Shape.HLine)
+    frame.setFrameShadow(QFrame.Shadow.Sunken)
+    return frame
+
+
 CANCEL_MESSAGE = "Abgebrochen."
 # Beschriftung und Tooltip der beiden Hauptknoepfe: Aufbau und Dashboard
 # teilen sie, damit ein Textwechsel nicht an zwei Stellen nachgezogen wird.
 LOGIN_BUTTON_TEXT = "Bei tolino anmelden"
 LOGIN_BUTTON_TIP = "Öffnet ein Browserfenster zur Anmeldung."
-COMPARE_BUTTON_TEXT = "Bibliothek vergleichen …"
+COMPARE_BUTTON_TEXT = "Calibre mit tolino vergleichen"
 COMPARE_BUTTON_TIP = "Vergleicht deine Calibre-Bibliothek mit tolino."
 # Gemeinsame Beschriftungen: Vergleich, Dialog und Hinweise nennen dieselben Wörter.
 SYNC_BUTTON_TEXT = "Änderungen synchronisieren"
