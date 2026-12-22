@@ -48,6 +48,9 @@ LOGIN_BUTTON_TEXT = "Bei tolino anmelden"
 LOGIN_BUTTON_TIP = "Öffnet ein Browserfenster zur Anmeldung."
 COMPARE_BUTTON_TEXT = "Bibliothek vergleichen …"
 COMPARE_BUTTON_TIP = "Vergleicht deine Calibre-Bibliothek mit tolino."
+# Gemeinsame Beschriftungen: Vergleich, Dialog und Hinweise nennen dieselben Wörter.
+SYNC_BUTTON_TEXT = "Änderungen synchronisieren"
+OPEN_POINTS_TEXT = "Offene Punkte klären"
 
 # Ergebnis-Zustände je Operation. "not_started" ist bewusst ein eigener
 # Zustand: nach einem Fehler oder Abbruch darf der Bericht nicht so tun,
@@ -62,7 +65,7 @@ OP_NOT_STARTED = "not_started"
 # Fehlerüberschrift lesen dieselbe Tabelle.
 OUTCOME_FIELDS = (
     ("uploaded", "hochgeladen", True, "upload"),
-    ("metadata", "Metadaten", True, "metadata"),
+    ("metadata", "Buchangaben", True, "metadata"),
     ("read_marked", "als gelesen markiert", True, "read"),
     ("read_unmarked", "als ungelesen markiert", True, "unread"),
     ("collections", "Sammlungen", True, "collection"),

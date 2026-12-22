@@ -195,7 +195,7 @@ class SyncWorker(_CancellableWorker):
         for update in self.meta_updates:
             fields = update.fields or {}
             self.meta_ops.append((update, self._add_operation(
-                "metadata", "Metadaten: %s"
+                "metadata", "Buchangaben: %s"
                 % self._label(update.book_uuid, update.book_id,
                               fields.get("title")),
                 book_uuid=update.book_uuid)))
@@ -211,7 +211,7 @@ class SyncWorker(_CancellableWorker):
         self.upload_meta_ops = []
         for job in self.jobs:
             self.upload_meta_ops.append((job, self._add_operation(
-                "metadata", "Metadaten: %s" % job.label(),
+                "metadata", "Buchangaben: %s" % job.label(),
                 book_uuid=job.book_uuid)))
         self.delete_ops = []
         for book_uuid, tolino_id in self.removals:
@@ -372,7 +372,7 @@ class SyncWorker(_CancellableWorker):
         record, operation = item
         ok, _result = self._step(
             operation,
-            "Metadaten: %s" % self._label(
+            "Buchangaben: %s" % self._label(
                 record.book_uuid, record.book_id,
                 (record.fields or {}).get("title")),
             partial(self._client.update_metadata, record.tolino_id,
@@ -430,7 +430,7 @@ class SyncWorker(_CancellableWorker):
                       if isinstance(metadata, dict) else {})
             if fields:
                 meta_ok, _verified = self._step(
-                    meta_operation, "Metadaten: %s" % job.label(),
+                    meta_operation, "Buchangaben: %s" % job.label(),
                     partial(self._client.update_metadata, str(new_id), fields))
                 if meta_ok:
                     entry["meta_verified_fp"] = metadata_fingerprint(metadata)
@@ -438,7 +438,7 @@ class SyncWorker(_CancellableWorker):
             else:
                 self._checkpoint()
                 self._finish_operation(meta_operation, OP_SKIPPED,
-                                       reason="keine Metadaten zu setzen")
+                                       reason="keine Buchangaben zu setzen")
             self._advance()
             if job.cover:
                 try:

@@ -2,11 +2,11 @@
 
 Synchronisiert Bücher, Metadaten, Lesestatus und Fortschritt zwischen Calibre und der tolino Cloud.
 
-Aktuelle Version: **0.1.11** (Details im [CHANGELOG](CHANGELOG.md)).
+Aktuelle Version: **0.1.12** (Details im [CHANGELOG](CHANGELOG.md)).
 
 ## Installation
 
-1. [Plugin-ZIP für 0.1.11 herunterladen](https://github.com/moritzkeller12-beep/calibre-tolinocloud-Plugin/raw/main/tolino_cloud_sync.zip).
+1. [Plugin-ZIP für 0.1.12 herunterladen](https://github.com/moritzkeller12-beep/calibre-tolinocloud-Plugin/raw/main/tolino_cloud_sync.zip).
 2. In Calibre: **Einstellungen → Plugins → Plugin aus Datei laden** und die ZIP auswählen.
 3. Calibre neu starten.
 
@@ -16,11 +16,11 @@ verschlüsselte Web-Reader-Tokens zusätzlich PyCryptodome.
 
 ## Benutzung
 
-Plugin öffnen und **Bei tolino anmelden**. Ohne Browser lassen sich Zugangstoken und Geräte-ID in den Einstellungen eintragen. Danach **Bibliothek vergleichen …** wählen, gewünschte Aktionen markieren und **Synchronisierung starten**.
+Plugin öffnen und **Bei tolino anmelden**. Ohne Browser lassen sich Zugangstoken und Geräte-ID in den Einstellungen eintragen. Danach **Bibliothek vergleichen …** wählen, gewünschte Aktionen markieren und **Änderungen synchronisieren**. Unklare Fälle erscheinen unter **Offene Punkte klären**.
 
 Die Calibre-Spalten (`#tolino_id`, `#tolino_read`, `#tolino_progress`, `#tolino_ignore`) sind optional; in **Einstellungen …** legt jeder Knopf nur seine eigene Spalte an – danach Calibre neu starten.
 
-Beim Öffnen vergleicht das Plugin automatisch die installierte Version mit dem Stand auf GitHub (`main`) und zeigt das Ergebnis unter «Schliessen»: «Plugin aktuell 0.1.11», «Vorabversion 0.1.11» oder «Update auf 0.1.12 verfügbar». Die Prüfung läuft im Hintergrund und ändert nichts; die neue ZIP lässt sich wie oben beschrieben installieren.
+Beim Öffnen vergleicht das Plugin automatisch die installierte Version mit dem Stand auf GitHub (`main`) und zeigt das Ergebnis unter «Schliessen»: «Plugin aktuell 0.1.12», «Vorabversion 0.1.12» oder «Update auf 0.1.13 verfügbar». Die Prüfung läuft im Hintergrund und ändert nichts; die neue ZIP lässt sich wie oben beschrieben installieren.
 
 Ohne geöffnetes Calibre erneuert `python3 tools/token_refresh.py` fällige Konten; `--help` nennt die Optionen.
 

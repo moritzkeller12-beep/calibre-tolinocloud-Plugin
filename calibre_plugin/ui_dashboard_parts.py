@@ -4,9 +4,9 @@ from .identifiers import display_title
 from .library import COLUMN_KIND_NAMES, CUSTOM_COLUMNS, create_custom_columns
 from .partners import PARTNERS
 from .tolino import log_warning, sanitize_error
-from qt.core import (QComboBox, QDialog, QFormLayout, QGroupBox, QHBoxLayout,
-                     QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton,
-                     QVBoxLayout)
+from qt.core import (QComboBox, QDialog, QFormLayout, QFrame, QGroupBox,
+                     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar,
+                     QPushButton, QVBoxLayout)
 from .ui_common import COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP, LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP
 
 
@@ -39,8 +39,8 @@ def _settings_dialog(dashboard):
     dialog.setWindowTitle("Einstellungen")
     dialog.setMinimumWidth(620)
     layout = QVBoxLayout(dialog)
-    for name, title in (("transfer", "Einstellungen"),
-                        ("accounts", "Konten und Verbindung")):
+    for name, title in (("transfer", "Übertragung"),
+                        ("accounts", "Konten und Anmeldung")):
         group = QGroupBox(title)
         setattr(dialog, name, group)
         setattr(dialog, name + "_form", QFormLayout(group))
@@ -108,8 +108,9 @@ class DashboardParts:
     def _build_ui(self):
         root = QVBoxLayout(self)
         intro = QLabel(
-            "Melde dich bei tolino an, vergleiche die Bibliotheken und "
-            "wähle aus, was übertragen wird. Erst danach wird etwas geändert.")
+            "Melde dich bei tolino an und vergleiche deine Calibre-Bibliothek "
+            "mit tolino. Ausgewählte Änderungen werden erst nach deiner "
+            "Bestätigung übertragen.")
         intro.setWordWrap(True)
         root.addWidget(intro)
         self._build_main_actions(root)
@@ -152,7 +153,6 @@ class DashboardParts:
         account_row.addWidget(self.account_quick_label)
         account_row.addWidget(self.account_quick, 1)
         root.addLayout(account_row)
-        self.status.setWordWrap(True)
         self.progress_label.setWordWrap(True)
         for widget in (self.login_button, self.primary, self.status,
                        self.progress_label, self.progress,
@@ -180,9 +180,6 @@ class DashboardParts:
         self.account_select = _combo(slot=lambda index: self._account_selected(index, self.account_select))
         self.account_new = _button("Konto hinzufügen", slot=self.new_account)
         self.account_remove = _button('Konto entfernen …', slot=self.remove_account)
-        buttons = QHBoxLayout()
-        buttons.addWidget(self.account_new)
-        buttons.addWidget(self.account_remove)
         self.hardware = QLineEdit()
         self.refresh = QLineEdit()
         self.refresh.setEchoMode(QLineEdit.EchoMode.Password)
@@ -194,12 +191,18 @@ class DashboardParts:
             "wird er beim Anmelden aus dem Token gelesen.",
             slot=self._partner_selected, activated=self._partner_selected)
         for label, widget in (
-                ("Aktives Konto", self.account_select), ("", buttons),
+                ("Aktives Konto", self.account_select), ("", self.account_new),
                 ("Buchhändler (aus dem Token)", self.partner),
                 ("Geräte-ID (automatisch)", self.hardware),
-                ("Zugangstoken (nur bei Problemen ändern)", self.refresh),
-                ("", self.logout_button)):
+                ("Zugangstoken (nur bei Problemen ändern)", self.refresh)):
             form.addRow(label, widget)
+        # Anmeldung und Konto entfernen stehen getrennt am Ende.
+        divider = QFrame()
+        divider.setFrameShape(QFrame.Shape.HLine)
+        divider.setFrameShadow(QFrame.Shadow.Sunken)
+        form.addRow(divider)
+        form.addRow("", self.logout_button)
+        form.addRow("", self.account_remove)
 
     def create_columns(self, label):
         database = getattr(self.gui, "current_db", None)

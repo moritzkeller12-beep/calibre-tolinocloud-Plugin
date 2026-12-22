@@ -127,6 +127,29 @@ class DashboardLayoutTests(UiCase):
         dashboard.thread = None
         dashboard.close()
 
+    def test_dashboard_order_and_settings_groups(self):
+        class Dashboard(self.ui.dashboard.SyncDashboard):
+            def load_values(self):
+                pass
+
+            def check_update(self):
+                pass
+
+        dashboard = Dashboard(None)
+        self.addCleanup(dashboard.deleteLater)
+        self.assertEqual("Übertragung",
+                         dashboard.settings_dialog.transfer.title())
+        self.assertEqual("Konten und Anmeldung",
+                         dashboard.settings_dialog.accounts.title())
+        self.assertEqual("Bibliothek vergleichen …",
+                         dashboard.primary.text())
+        layout = dashboard.layout()
+        order = [layout.indexOf(widget) for widget in (
+            dashboard.login_button, dashboard.primary, dashboard.status,
+            dashboard.settings_button)]
+        self.assertEqual(order, sorted(order))
+        dashboard.close()
+
 
 class InventoryDialogTests(UiCase):
 
@@ -222,7 +245,8 @@ class ProblemSolverTests(UiCase):
             def deleteLater(self):
                 pass
         with patch.object(self.ui.dialogs, "ProblemDialog", Solver):
-            self.assertEqual("Problemlöser", parent.solve_button.text())
+            self.assertEqual("Offene Punkte klären (1)",
+                             parent.solve_button.text())
             self.assertTrue(parent.solve_button.isEnabled())
             parent.solve_button.click()
         self.assertEqual([True], opened)
@@ -297,15 +321,26 @@ class ProblemSolverTests(UiCase):
             {1: meta, 2: new_book}, {UUID: {"tolino_id": "d1"}},
             [changed, lonely], ["EPUB"], read_ids=set())
         parent = self.ui.dialogs.InventoryDialog(rows)
-        self.assertEqual("Problemlöser", parent.solve_button.text())
+        self.assertEqual("Offene Punkte klären (3)",
+                         parent.solve_button.text())
         self.assertTrue(parent.solve_button.isEnabled())
+        self.assertEqual("Vorschläge übernehmen",
+                         parent.recommend.text())
+        self.assertEqual("Auswahl aufheben",
+                         parent.clear_selection.text())
+        self.assertEqual("Änderungen synchronisieren (2)",
+                         parent.confirm.text())
         changed_row = next(row for row in parent.rows if row["book_id"] == 1)
         new_row = next(row for row in parent.rows if row["book_id"] == 2)
         lonely_row = next(row for row in parent.rows if row["tolino_id"] == "d2")
         self.assertEqual("changed", changed_row["status"])
         self.assertEqual("Der Schwarm (Roman)", changed_row["remote_title"])
+        from PyQt6.QtWidgets import QGroupBox
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         self.assertEqual(3, solver._cards)
+        self.assertEqual(
+            ["Buchangaben und Buchdateien prüfen", "Nur in tolino"],
+            [box.title() for box in solver.findChildren(QGroupBox)])
         self.assertTrue(changed_row["metadata"])
         self.assertTrue(solver.set_metadata(changed_row, False))
         self.assertFalse(changed_row["metadata"])
@@ -339,8 +374,8 @@ class ProblemSolverTests(UiCase):
         self.assertTrue(solver.set_upload(row, True))
         self.assertTrue(row["upload"])
 
-    def test_sections_use_separator_lines(self):
-        from PyQt6.QtWidgets import QFrame
+    def test_groups_show_only_cases_that_exist(self):
+        from PyQt6.QtWidgets import QGroupBox
         rows = compare_inventory(
             {1: self.local_book()}, {},
             [self.cloud(authors="Unbekannt"),
@@ -349,10 +384,22 @@ class ProblemSolverTests(UiCase):
             ["EPUB"], read_ids=set())
         parent = self.ui.dialogs.InventoryDialog(rows)
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
-        self.assertEqual(2, solver._cards)
-        lines = [frame for frame in solver.findChildren(QFrame)
-                 if frame.frameShape() == QFrame.Shape.HLine]
-        self.assertEqual(solver._cards, len(lines))
+        self.assertEqual(3, solver._cards)
+        self.assertEqual(solver._cards,
+                         self.ui.dialogs.open_point_count(parent.rows))
+        self.assertEqual(
+            ["Bücher zuordnen", "Doppelte Kopien in tolino"],
+            [box.title() for box in solver.findChildren(QGroupBox)])
+
+    def test_button_is_disabled_when_no_points_need_a_decision(self):
+        from PyQt6.QtWidgets import QGroupBox
+        parent = self.ui.dialogs.InventoryDialog(comparison_rows())
+        self.assertEqual("Offene Punkte klären",
+                         parent.solve_button.text())
+        self.assertFalse(parent.solve_button.isEnabled())
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        self.assertEqual(0, solver._cards)
+        self.assertEqual([], solver.findChildren(QGroupBox))
 
     def test_failed_pairing_changes_nothing(self):
         rows = compare_inventory(

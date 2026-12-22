@@ -26,13 +26,13 @@ def comparison_group(status):
 
 
 _REASON_EXPLANATIONS = {
-    "title_only": ("Nur der Titel stimmt überein. Mit «Problemlöser» "
-                   "die richtige tolino-Kopie verbinden – ein Upload würde "
+    "title_only": ("Nur der Titel stimmt überein. Mit «Offene Punkte klären» "
+                   "die richtige tolino-Kopie zuordnen – ein Upload würde "
                    "sonst ein Duplikat erzeugen."),
-    "ambiguous": ("Mehrere tolino-Kopien passen. Mit «Problemlöser» "
-                  "die richtige Kopie verbinden."),
-    "conflict": ("Autor oder ISBN weichen ab. Mit «Problemlöser» "
-                 "Angaben abgleichen oder neu hochladen."),
+    "ambiguous": ("Mehrere tolino-Kopien passen. Mit «Offene Punkte klären» "
+                  "die richtige Kopie zuordnen."),
+    "conflict": ("Autor oder ISBN weichen ab. Mit «Offene Punkte klären» "
+                 "Buchangaben abgleichen oder neu hochladen."),
 }
 
 
@@ -44,7 +44,7 @@ def _row_explanation(status, match_reason, file_changed):
         if match_reason == "title_author": return "Titel und Autor stimmen mit tolino überein."
         return 'In beiden vorhanden, keine Unterschiede in den geprüften Angaben gefunden.'
     if status == "new_in_calibre": return "Noch nicht in tolino – kann hochgeladen werden."
-    return "Nur Metadaten unterscheiden sich – kein erneuter Upload nötig."
+    return "Nur die Buchangaben unterscheiden sich – ein erneuter Upload ist nicht nötig."
 
 
 def _same_comparison_fields(metadata, remote):
@@ -463,13 +463,13 @@ def _review_row(row, status, explanation):
 def _leftover_remote_row(row, disputed, title_counts, row_index):
     if row_index in disputed:
         return _review_row(row, 'review',
-            'Möglicher Treffer, nicht eindeutig – mit «Problemlöser» zuordnen.')
+            'Möglicher Treffer, nicht eindeutig – mit «Offene Punkte klären» zuordnen.')
     if not row["title"]:
         return _review_row(row, 'not_matchable',
-            'tolino-Datensatz ohne Titel – nicht zuordenbar. Mit «Problemlöser» prüfen und bei Bedarf löschen.')
+            'tolino-Datensatz ohne Titel – nicht zuordenbar. Mit «Offene Punkte klären» prüfen und bei Bedarf löschen.')
     if title_counts.get(row["normalized_title"], 0) > 1:
         return _review_row(row, 'duplicate_tolino',
-            'Titel mehrfach in tolino – mit «Problemlöser» überzählige Kopien zum Löschen vormerken.')
+            'Titel mehrfach in tolino – mit «Offene Punkte klären» überzählige Kopien zum Löschen vormerken.')
     return row
 
 

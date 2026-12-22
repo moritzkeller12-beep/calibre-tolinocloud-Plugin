@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.1.12
+
+- **Ruhigere, native Oberfläche.** Das Startfenster führt in der Reihenfolge Konto/Anmeldung, Hauptaktion, Status zu den Einstellungen. Die Einstellungen teilen sich in «Übertragung» und «Konten und Anmeldung»; Abmelden und Konto entfernen stehen getrennt am Ende.
+- **Das Vergleichsfenster nennt die Dinge beim Namen.** Die Aktionsspalte heisst «Buchangaben» statt «Metadaten», die Sammelaktionen heissen «Vorschläge übernehmen» und «Auswahl aufheben», der Hauptknopf «Änderungen synchronisieren». Die Zusammenfassung zeigt nur noch die Auswahl.
+- **«Offene Punkte klären» statt «Problemlöser».** Der Knopf zeigt die Zahl der offenen Fälle und ist nur dann aktiv, wenn es tatsächlich etwas zu entscheiden gibt. Der Dialog gruppiert die Fälle in native Abschnitte – Bücher zuordnen, Buchangaben und Buchdateien prüfen, doppelte Kopien, Kopien ohne Titel, nur in tolino, weitere Kopien – und blendet leere Abschnitte aus.
+- **Zuordnung und Synchronisierung sind klar getrennt.** Der Dialog sagt an jeder Stelle, dass Zuordnungen sofort gespeichert werden, Uploads, Buchangaben und Löschungen dagegen erst mit «Änderungen synchronisieren»; Abbrechen nimmt bereits gespeicherte Zuordnungen nicht zurück.
+- **Weniger Sucharbeit und doppelte Aktionslogik.** Der Dialog baut je Datenstand einen Index für Kandidaten, Titel und Besitzer auf, statt bei jedem Fall alle Zeilen zu durchsuchen. Die wiederholte Zustandsänderung von Upload und Buchangaben liegt in einer gemeinsamen Methode.
+- **Die Version ist 0.1.12.**
+
 ## 0.1.11
 
 - **Unklare Bücher lassen sich direkt klären.** Im Vergleichsfenster öffnet der «Problemlöser» einen geführten Dialog: mehrdeutige Bücher mit tolino-Kopien verbinden, Konflikte per Metadaten-Übernahme oder Upload auflösen und doppelte bzw. titellose Kopien zum Löschen vormerken. Eine manuelle Zuordnung wird im Konto gespeichert und bleibt auch bei abweichenden Angaben bestehen; Kandidatenzeilen zählen nicht doppelt als unklar. Die Hinweise nennen jetzt den nächsten Schritt statt nur den Grund.

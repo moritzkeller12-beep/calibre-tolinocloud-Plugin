@@ -343,7 +343,9 @@ class PlanCounts:
         if self.removals:
             parts.append('%d %s' % (self.removals, plural(self.removals, 'Löschung', 'Löschungen')))
         if self.metadata:
-            parts.append("%d Metadaten" % self.metadata)
+            parts.append('%d %s' % (
+                self.metadata,
+                plural(self.metadata, 'Buchangabe', 'Buchangaben')))
         if self.collections:
             parts.append("%d Sammlungen" % self.collections)
         if self.read:

@@ -3,7 +3,7 @@ import re
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-PLUGIN_VERSION = (0, 1, 11)
+PLUGIN_VERSION = (0, 1, 12)
 
 BASE_URL = 'https://raw.githubusercontent.com/moritzkeller12-beep/calibre-tolinocloud-Plugin/main/'
 # Die Version steht in dieser Datei; ein main-Stand vor dem Umzug trägt
@@ -15,7 +15,7 @@ TIMEOUT = 10
 
 
 def version_text(version=PLUGIN_VERSION):
-    """Version als «0.1.11» -- dieselbe Schreibweise wie README/CHANGELOG."""
+    """Version als «0.1.12» -- dieselbe Schreibweise wie README/CHANGELOG."""
     return "%d.%d.%02d" % tuple(version)
 
 
