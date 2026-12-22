@@ -1,19 +1,14 @@
 # Änderungen
 
-## 0.1.12
+## 0.1.11
 
 - **Ruhigere, native Oberfläche.** Das Startfenster führt in der Reihenfolge Konto/Anmeldung, Hauptaktion, Status zu den Einstellungen. Die Einstellungen teilen sich in «Übertragung» und «Konten und Anmeldung»; Abmelden und Konto entfernen stehen getrennt am Ende.
 - **Das Vergleichsfenster nennt die Dinge beim Namen.** Die Aktionsspalte heisst «Buchangaben» statt «Metadaten», die Sammelaktionen heissen «Vorschläge übernehmen» und «Auswahl aufheben», der Hauptknopf «Änderungen synchronisieren». Die Zusammenfassung zeigt nur noch die Auswahl.
-- **«Offene Punkte klären» statt «Problemlöser».** Der Knopf zeigt die Zahl der offenen Fälle und ist nur dann aktiv, wenn es tatsächlich etwas zu entscheiden gibt. Der Dialog gruppiert die Fälle in native Abschnitte – Bücher zuordnen, Buchangaben und Buchdateien prüfen, doppelte Kopien, Kopien ohne Titel, nur in tolino, weitere Kopien – und blendet leere Abschnitte aus.
+- **Unklare Bücher lassen sich direkt klären.** Im Vergleichsfenster öffnet «Offene Punkte klären» einen geführten Dialog: mehrdeutige Bücher mit tolino-Kopien zuordnen, Konflikte per Übernahme der Buchangaben oder Upload auflösen und doppelte bzw. titellose Kopien zum Löschen vormerken. Der Knopf zeigt die Zahl der offenen Fälle und ist nur dann aktiv, wenn es tatsächlich etwas zu entscheiden gibt. Eine manuelle Zuordnung wird im Konto gespeichert und bleibt auch bei abweichenden Angaben bestehen; Kandidatenzeilen zählen nicht doppelt als unklar. Die Hinweise nennen jetzt den nächsten Schritt statt nur den Grund.
+- **Der Dialog deckt auch die übrigen Meldungen ab.** Für «Nur in Calibre», «Nur Buchangaben unterscheiden sich», «Buchdatei unterscheidet sich» und «Nur in tolino» gibt es Abschnitte mit Schaltflächen zum Vormerken oder Zurücknehmen von Upload, Aktualisierung der Buchangaben und Löschung.
+- **Der Dialog ist nach Problemarten gegliedert.** Native Abschnitte für Bücher zuordnen, Buchangaben und Buchdateien prüfen, doppelte Kopien, Kopien ohne Titel, nur in tolino und weitere Kopien; leere Abschnitte entfallen.
 - **Zuordnung und Synchronisierung sind klar getrennt.** Der Dialog sagt an jeder Stelle, dass Zuordnungen sofort gespeichert werden, Uploads, Buchangaben und Löschungen dagegen erst mit «Änderungen synchronisieren»; Abbrechen nimmt bereits gespeicherte Zuordnungen nicht zurück.
 - **Weniger Sucharbeit und doppelte Aktionslogik.** Der Dialog baut je Datenstand einen Index für Kandidaten, Titel und Besitzer auf, statt bei jedem Fall alle Zeilen zu durchsuchen. Die wiederholte Zustandsänderung von Upload und Buchangaben liegt in einer gemeinsamen Methode.
-- **Die Version ist 0.1.12.**
-
-## 0.1.11
-
-- **Unklare Bücher lassen sich direkt klären.** Im Vergleichsfenster öffnet der «Problemlöser» einen geführten Dialog: mehrdeutige Bücher mit tolino-Kopien verbinden, Konflikte per Metadaten-Übernahme oder Upload auflösen und doppelte bzw. titellose Kopien zum Löschen vormerken. Eine manuelle Zuordnung wird im Konto gespeichert und bleibt auch bei abweichenden Angaben bestehen; Kandidatenzeilen zählen nicht doppelt als unklar. Die Hinweise nennen jetzt den nächsten Schritt statt nur den Grund.
-- **Der Problemlöser deckt auch die übrigen Meldungen ab.** Für «Nur in Calibre», «Nur Metadaten unterscheiden sich», «Buchdatei unterscheidet sich» und «Nur in tolino» gibt es eigene Abschnitte mit Schaltflächen zum Vormerken oder Zurücknehmen von Upload, Metadaten-Aktualisierung und Löschung.
-- **Der Problemlöser ist klarer gegliedert.** Jeder Abschnitt hat eine fette Überschrift und wird durch eine Trennlinie vom vorherigen getrennt; doppelte und nicht zuordenbare Kopien stehen in eigenen, klar getrennten Bereichen.
 - **Bücher mit «nicht synchronisieren» bleiben ihrer tolino-Kopie zugeordnet.** Ist ein in Calibre ignoriertes Buch bereits in tolino vorhanden, wird es auch bei abweichenden Angaben über den eindeutigen Titel zugeordnet und erscheint nicht mehr als «nicht zugeordnet» oder offener Prüffall. Es bleibt ohne Aktion.
 - **Status und Fortschritt im Startfenster werden nicht mehr abgeschnitten.** Beide Texte stehen über die volle Breite, umbrechen bei Platzmangel und das Fenster wächst in der Höhe mit; die Breite bleibt erhalten.
 - **Die Version ist 0.1.11.**
