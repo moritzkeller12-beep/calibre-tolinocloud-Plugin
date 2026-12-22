@@ -350,6 +350,28 @@ class ProblemSolverTests(UiCase):
         self.assertTrue(solver.toggle_delete(lonely_row))
         self.assertTrue(lonely_row.get("delete_cloud"))
 
+    def test_tolino_only_copy_can_be_downloaded_in_dialog(self):
+        rows = compare_inventory(
+            {}, {}, [self.cloud("d2", title="Nur in tolino", authors="B")],
+            ["EPUB"], read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(rows)
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        row = next(row for row in parent.rows if row.get("tolino_id") == "d2")
+        self.assertEqual(["Nur in tolino"], solver._sections)
+        parent._cached_client = types.SimpleNamespace(
+            download=lambda book_id: b"PK" if book_id == "d2" else b"wrong")
+        paths, messages = [], []
+        with patch.multiple(self.ui.dialogs,
+                QFileDialog=types.SimpleNamespace(getSaveFileName=lambda *args: paths.append(args) or ("/tmp/von-dialog.epub", "")),
+                start_call=lambda _dialog, call, done, _failed: done(call()),
+                info_dialog=lambda *args, **kwargs: messages.append(args)), \
+             patch("builtins.open", mock_open()) as opened:
+            self.assertTrue(solver.download_copy(row))
+        self.assertEqual(1, len(paths))
+        opened.assert_called_once_with("/tmp/von-dialog.epub", "wb")
+        opened().write.assert_called_once_with(b"PK")
+        self.assertEqual("Buch gespeichert", messages[-1][1])
+
     def test_changed_file_gets_upload_card(self):
         book = self.local_book(isbn="9780306406157")
         book["format_signatures"] = {"EPUB": "neu"}

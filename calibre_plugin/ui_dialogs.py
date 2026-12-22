@@ -93,6 +93,73 @@ _CLOUD_DELETE_SPECS = {
 }
 
 
+_COPY_ACTIONS_HINT = ("Herunterladen speichert die Kopie. Löschen vormerken wirkt erst "
+                      "mit «Änderungen synchronisieren».")
+
+
+def _download_name(row):
+    title = str(row.get("title") or "tolino-book")
+    title = re.sub(r'[\\/:*?"<>|]', "_", title).strip(" .") or "tolino-book"
+    return title + ".epub"
+
+
+def _start_copy_download(owner, row, get_client, on_done, on_failed, set_busy):
+    """Gemeinsamer Download-Weg für Vergleichsfenster und «Offene Punkte klären»."""
+    tolino_id = str(row.get("tolino_id") or "").strip()
+    if not tolino_id:
+        QMessageBox.information(owner, "Buch nicht in tolino vorhanden",
+              "Dieses Buch kann nicht aus tolino heruntergeladen werden, "
+              "weil es im ausgewählten Konto nicht vorhanden ist.")
+        return False
+    path, _ = QFileDialog.getSaveFileName(
+        owner, 'Buch speichern', _download_name(row),
+        'EPUB (*.epub);;PDF (*.pdf)')
+    if not path: return False
+    owner._download_path = path
+    if getattr(owner, "_call_thread", None) is not None: return False
+    set_busy(True, "Buchdatei wird aus tolino geladen …")
+    start_call(owner, lambda: get_client().download(tolino_id), on_done, on_failed)
+    return True
+
+
+def _write_download(owner, path, result):
+    data = bytes(result or b"")
+    # Dateiendung an den gelieferten Inhalt anpassen (EPUB/PDF).
+    target = str(path)
+    if target.casefold().endswith(".epub") and data[:4] == b"%PDF":
+        target = target[:-5] + ".pdf"
+    if target.casefold().endswith(".pdf") and data[:4] == b"PK\x03\x04":
+        target = target[:-4] + ".epub"
+    if target != path:
+        # Im Sandbox-Portal ist nur der im Dateidialog freigegebene Pfad
+        # schreibbar. Ein nachtraegliches Umbenennen schriebe daneben und
+        # meldete trotzdem Erfolg: hier den richtigen Namen bestaetigen
+        # lassen, damit die Datei wirklich dort landet.
+        target, _ = QFileDialog.getSaveFileName(
+            owner, 'Buch speichern', target,
+            'EPUB (*.epub);;PDF (*.pdf)')
+        if not target:
+            info_dialog(owner, 'Nicht gespeichert',
+                        'Es wurde nichts gespeichert.',
+                        show=True, show_copy_button=False)
+            return
+    # Der Dateidialog fragt bei einer vorhandenen Datei selbst nach dem
+    # Überschreiben; eine zweite Rückfrage wäre nur ein doppelter Dialog.
+    try:
+        with open(target, "wb") as handle:
+            handle.write(data)
+    except OSError as exc:
+        # Der rohe Errno-Text ist englisch; im Fenster steht der Grund
+        # auf Deutsch, die technische Ursache bleibt im Calibre-Log.
+        log_warning("Speichern nach %r fehlgeschlagen: %s"
+                    % (target, sanitize_error(exc)))
+        message = ("Der Speicherort ist nicht beschreibbar. Bitte einen "
+                   "anderen Ordner wählen.")
+        error_dialog(owner, "Speichern fehlgeschlagen", message, show=True)
+        return
+    info_dialog(owner, 'Buch gespeichert', 'Gespeichert unter: %s' % target, show=True, show_copy_button=False)
+
+
 class _ActionSpec(NamedTuple):
     """Eine Auswahlspalte: Schlüssel, Titel, Tooltip, Sortierung, Texte."""
 
@@ -915,74 +982,24 @@ class InventoryDialog(QDialog):
         else:
             self._update_summary()
 
+    def _cloud_client(self):
+        if self._cached_client is None:
+            if self.client_factory is None:
+                raise RuntimeError("Keine Anmeldung verfügbar.")
+            self._cached_client = self.client_factory()
+        return self._cached_client
+
     def download_selected(self):
         row = self._selected_row()
         if row is None: return
-        tolino_id = row.get("tolino_id")
-        if not tolino_id:
-            QMessageBox.information(self, "Buch nicht in tolino vorhanden",
-                  "Dieses Buch kann nicht aus tolino heruntergeladen werden, "
-                  "weil es im ausgewählten Konto nicht vorhanden ist.")
-            return
-        # Erst den Speicherort erfragen, dann laden: ein Abbruch im
-        # Dateidialog soll keinen Download ausloesen.
-        title = str(row.get("title") or "tolino-book")
-        title = re.sub(r'[\\/:*?"<>|]', "_", title).strip(" .") or "tolino-book"
-        suggested = title + ".epub"
-        path, _ = QFileDialog.getSaveFileName(self, 'Buch speichern', suggested, 'EPUB (*.epub);;PDF (*.pdf)')
-        if not path: return
-        self._download_path = path
-        if self._call_thread is not None: return
-        self._set_action_busy(True, "Buchdatei wird aus tolino geladen …")
-
-        def download():
-            if self._cached_client is None:
-                if self.client_factory is None: raise RuntimeError("Keine Anmeldung verfügbar.")
-                self._cached_client = self.client_factory()
-            return self._cached_client.download(tolino_id)
-
-        start_call(self, download, self._download_finished, self._download_failed)
+        _start_copy_download(self, row, self._cloud_client,
+                             self._download_finished, self._download_failed,
+                             self._set_action_busy)
 
     @gui_guard
     def _download_finished(self, result):
-        path = self._download_path
         self._set_action_busy(False)
-        data = bytes(result or b"")
-        # Dateiendung an den gelieferten Inhalt anpassen (EPUB/PDF).
-        target = str(path)
-        if target.casefold().endswith(".epub") and data[:4] == b"%PDF":
-            target = target[:-5] + ".pdf"
-        if target.casefold().endswith(".pdf") and data[:4] == b"PK\x03\x04":
-            target = target[:-4] + ".epub"
-        if target != path:
-            # Im Sandbox-Portal ist nur der im Dateidialog freigegebene Pfad
-            # schreibbar. Ein nachtraegliches Umbenennen schriebe daneben und
-            # meldete trotzdem Erfolg: hier den richtigen Namen bestaetigen
-            # lassen, damit die Datei wirklich dort landet.
-            target, _ = QFileDialog.getSaveFileName(
-                self, 'Buch speichern', target,
-                'EPUB (*.epub);;PDF (*.pdf)')
-            if not target:
-                info_dialog(self, 'Nicht gespeichert',
-                            'Es wurde nichts gespeichert.',
-                            show=True, show_copy_button=False)
-                return
-        # Der Dateidialog fragt bei einer vorhandenen Datei selbst nach dem
-        # Überschreiben; eine zweite Rückfrage wäre nur ein doppelter Dialog.
-        path = target
-        try:
-            with open(path, "wb") as handle:
-                handle.write(data)
-        except OSError as exc:
-            # Der rohe Errno-Text ist englisch; im Fenster steht der Grund
-            # auf Deutsch, die technische Ursache bleibt im Calibre-Log.
-            log_warning("Speichern nach %r fehlgeschlagen: %s"
-                        % (path, sanitize_error(exc)))
-            message = ("Der Speicherort ist nicht beschreibbar. Bitte einen "
-                       "anderen Ordner wählen.")
-            error_dialog(self, "Speichern fehlgeschlagen", message, show=True)
-            return
-        info_dialog(self, 'Buch gespeichert', 'Gespeichert unter: %s' % path, show=True, show_copy_button=False)
+        _write_download(self, self._download_path, result)
 
     @gui_guard
     def _download_failed(self, exc):
@@ -1101,9 +1118,7 @@ def _other_copy_groups(rows, claimed):
     for title, hint, members in (
             ("Kopien ohne Titel in tolino",
              "Lassen sich keinem Buch zuordnen.", titleless),
-            ("Nur in tolino",
-             "Im Vergleichsfenster herunterladen oder hier zum Löschen vormerken.",
-             tolino_only),
+            ("Nur in tolino", _COPY_ACTIONS_HINT, tolino_only),
             ("Weitere tolino-Kopien",
              "Keinem Calibre-Buch zugeordnet.", orphans)):
         members = [row for row in members if id(row) not in seen]
@@ -1130,13 +1145,15 @@ class ProblemDialog(QDialog):
     starten erst mit «Änderungen synchronisieren».
     """
 
-    def __init__(self, rows, on_pair=None, parent=None):
+    def __init__(self, rows, on_pair=None, parent=None, client_factory=None):
         QDialog.__init__(self, parent)
         self.setWindowTitle(OPEN_POINTS_TEXT)
         self.setMinimumSize(680, 480)
         self.resize(820, 600)
         self.rows = rows
         self.on_pair = on_pair
+        self.client_factory = client_factory
+        self._cached_client, self._call_thread, self._download_path = None, None, ""
         self._cards = 0
         self._sections = []
         layout = QVBoxLayout(self)
@@ -1325,6 +1342,14 @@ class ProblemDialog(QDialog):
         button.setIcon(self.style().standardIcon(shape))
         return button
 
+    def _download_button(self, row):
+        button = self._action_button(
+            "Herunterladen …",
+            'Speichert diese tolino-Kopie als Datei. Der Speicherort wird abgefragt.',
+            lambda: self.download_copy(row), row_capabilities(row)["download"])
+        button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowDown))
+        return button
+
     def _add_copy_line(self, layout, row, note=""):
         if layout.count():
             layout.addWidget(divider())
@@ -1332,6 +1357,7 @@ class ProblemDialog(QDialog):
         label = QLabel("•  " + self._copy_label(row) + (" – " + note if note else ""))
         label.setWordWrap(True)
         line.addWidget(label, 1)
+        line.addWidget(self._download_button(row), 0, Qt.AlignmentFlag.AlignTop)
         line.addWidget(self._delete_button(row), 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(line)
 
@@ -1489,7 +1515,7 @@ class ProblemDialog(QDialog):
         groups = _duplicate_groups(self.rows, self._claimed)
         if not groups: return
         layout = self._add_section("Doppelte Kopien in tolino")
-        self._text(layout, "Löschen vormerken löscht nichts sofort – erst mit «Änderungen synchronisieren» und nach Bestätigung.")
+        self._text(layout, _COPY_ACTIONS_HINT)
         for title, rows in groups:
             self._separate(layout)
             self._heading(layout, "«%s» · %d Kopien" % (title, len(rows)))
@@ -1647,6 +1673,44 @@ class ProblemDialog(QDialog):
             row, True, False,
             "Vorgemerkt: «%s» wird als neue Kopie hochgeladen." % (row.get("title") or "Ohne Titel"),
             "Keine passende Buchkopie gefunden – Buch wird als neue Kopie hochgeladen.")
+
+    def _cloud_client(self):
+        if self._cached_client is None:
+            factory = (self.client_factory
+                       or getattr(self.parent(), "_cloud_client", None))
+            if factory is None:
+                raise RuntimeError("Keine Anmeldung verfügbar.")
+            self._cached_client = factory()
+        return self._cached_client
+
+    def _set_download_busy(self, busy, text=""):
+        if busy:
+            self.feedback.setText(text)
+            return
+        self._call_thread = None
+        self.feedback.setText("")
+
+    def download_copy(self, row):
+        """Diese tolino-Kopie aus dem Dialog heraus als Datei speichern."""
+        return _start_copy_download(self, row, self._cloud_client,
+            self._download_finished, self._download_failed, self._set_download_busy)
+
+    @gui_guard
+    def _download_finished(self, result):
+        self._set_download_busy(False)
+        _write_download(self, self._download_path, result)
+
+    @gui_guard
+    def _download_failed(self, exc):
+        self._set_download_busy(False)
+        self._cached_client = None
+        parent = self.parent()
+        if parent is not None:
+            parent._cached_client = None
+        error_dialog(
+            self, "Cloud-Download fehlgeschlagen",
+            "Der Download ist fehlgeschlagen. Details stehen im Calibre-Log."
+            "\n\n" + report_error(exc, "Download"), show=True)
 
     def toggle_delete(self, row):
         """Löschmarkierung einer tolino-Kopie umschalten."""
