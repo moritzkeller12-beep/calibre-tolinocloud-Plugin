@@ -16,7 +16,7 @@ verschlüsselte Web-Reader-Tokens zusätzlich PyCryptodome.
 
 ## Benutzung
 
-Plugin öffnen und **Bei tolino anmelden**. Ohne Browser lassen sich Zugangstoken und Geräte-ID in den Einstellungen eintragen. Danach **Calibre mit tolino vergleichen** wählen, gewünschte Aktionen markieren und **Änderungen synchronisieren**. Unklare Fälle erscheinen unter **Offene Punkte klären**.
+Plugin öffnen und **Bei tolino anmelden**. Ohne Browser lassen sich Zugangstoken und Geräte-ID in den Einstellungen eintragen. Danach **Calibre mit tolino vergleichen** wählen, gewünschte Aktionen markieren und **Änderungen synchronisieren**. Unklare Fälle erscheinen unter **Offene Punkte klären**; dort lassen sich Metadaten-Konflikte gekaufter Cloud-Bücher auch dauerhaft ignorieren.
 
 Die Calibre-Spalten (`#tolino_id`, `#tolino_read`, `#tolino_progress`, `#tolino_ignore`) sind optional; in **Einstellungen …** legt jeder Knopf nur seine eigene Spalte an – danach Calibre neu starten.
 

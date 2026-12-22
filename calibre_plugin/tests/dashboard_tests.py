@@ -132,6 +132,26 @@ class PairingSaveTests(OrchestrationCase):
                           "manual_pair": True}, state[UUID])
 
 
+class IgnoreConflictSaveTests(OrchestrationCase):
+
+    def test_an_ignored_conflict_is_saved_and_rolled_back_on_error(self):
+        dashboard = dashboard_stub()
+        context = RunContext.from_values({"account_name": "A"})
+        state = {UUID: {"tolino_id": "d1", "calibre_id": 1}}
+        ignore = self.method("_ignore_callback")(dashboard)(context, state)
+        self.assertTrue(ignore(UUID, 7, "d1"))
+        stored = config.account_by_name("A")["state"][UUID]
+        self.assertEqual(("d1", 7, True),
+                         (stored["tolino_id"], stored["calibre_id"],
+                          stored["conflict_ignored"]))
+
+        state = {UUID: {"tolino_id": "d1", "calibre_id": 7}}
+        with patch.object(self.ui.dashboard, "save_state", return_value=False):
+            ignore = self.method("_ignore_callback")(dashboard)(context, state)
+            self.assertFalse(ignore(UUID, 7, "d1"))
+        self.assertEqual({"tolino_id": "d1", "calibre_id": 7}, state[UUID])
+
+
 class MirrorTests(OrchestrationCase):
 
     def all_columns_database(self):
@@ -398,7 +418,8 @@ class ChainCase(OrchestrationCase):
 
         dashboard._confirm_comparison = confirm
         for name in ("start_sync", "_snapshot_ready", "_prepare_ready",
-                     "_pair_callback", "_finish_progress_thread",
+                     "_pair_callback", "_ignore_callback",
+                     "_finish_progress_thread",
                      "_finish_snapshot", "_finish_prepare",
                      "_snapshot_failed", "_prepare_failed", "_failed"):
             setattr(dashboard, name, self.method(name)(dashboard))

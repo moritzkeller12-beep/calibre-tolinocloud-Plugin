@@ -12,7 +12,7 @@ from .config import (PREFERRED_FORMATS, account_by_name, account_summary,
                      load_state, remove_account as remove_saved_account,
                      save_account, save_credentials, save_state,
                      set_active_account, settings)
-from .comparison import remember_manual_pair
+from .comparison import remember_ignored_conflict, remember_manual_pair
 from .identifiers import valid_book_uuid
 from .run_context import RunContext
 from .library import TOLINO_IGNORE_COLUMN, bool_column_available, column_state, library_scope, normalize_formats
@@ -34,6 +34,27 @@ from .ui_workers import LocalMetadataWorker, PrepareWorker, SyncWorker
 
 # Statuszeile nach einem abgelehnten Zugang (A01/B01/B02).
 NEEDS_LOGIN_STATUS = "Anmeldung abgelehnt – bitte neu anmelden."
+
+
+def _state_save_callback(context, state, remember):
+    """Entscheidung sofort im Konto-State sichern; bei Fehler zurückrollen."""
+    def apply(book_uuid, book_id, tolino_id):
+        key = valid_book_uuid(book_uuid)
+        if not key or not context.account_name:
+            return False
+        rollback = copy.deepcopy(state)
+        # Der geänderte Eintrag zählt als neuer Stand, damit auch
+        # kopiegebundene Merkmale der gewählten Kopie gespeichert werden.
+        base = copy.deepcopy(state)
+        base.pop(key, None)
+        if not remember(state, key, book_id, tolino_id):
+            return False
+        if save_state(context.account_name, state, base):
+            return True
+        state.clear()
+        state.update(rollback)
+        return False
+    return apply
 
 
 class SyncDashboard(DashboardParts, QDialog):
@@ -713,7 +734,8 @@ class SyncDashboard(DashboardParts, QDialog):
                     context.account_name),
                 automatic=len(_planning.plan_collection_updates(
                     series_map, state)),
-                on_pair=self._pair_callback(context, state))
+                on_pair=self._pair_callback(context, state),
+                on_ignore=self._ignore_callback(context, state))
             if selection is None:
                 return
             preparation = _planning.plan_actions(self, context, metadata, state, selection, series_map=series_map)
@@ -733,27 +755,13 @@ class SyncDashboard(DashboardParts, QDialog):
                    message + ' Es wurde nichts geändert.', 'Vorbereitung')
 
     def _pair_callback(self, context, state):
-        """Zuordnung sofort im Konto-State sichern; bei Fehler zurückrollen."""
-        def pair(book_uuid, book_id, tolino_id):
-            key = valid_book_uuid(book_uuid)
-            if not key or not context.account_name:
-                return False
-            rollback = copy.deepcopy(state)
-            # Der geänderte Eintrag zählt als neuer Stand, damit auch
-            # kopiegebundene Merkmale der gewählten Kopie gespeichert werden.
-            base = copy.deepcopy(state)
-            base.pop(key, None)
-            if not remember_manual_pair(state, key, book_id, tolino_id):
-                return False
-            if save_state(context.account_name, state, base):
-                return True
-            state.clear()
-            state.update(rollback)
-            return False
-        return pair
+        return _state_save_callback(context, state, remember_manual_pair)
+
+    def _ignore_callback(self, context, state):
+        return _state_save_callback(context, state, remember_ignored_conflict)
 
     def _confirm_comparison(self, comparison, client_factory, automatic,
-                            on_pair=None):
+                            on_pair=None, on_ignore=None):
         import os, time
         _timing = os.environ.get("TOLINO_TIMING")
         _t0 = time.perf_counter()
@@ -768,7 +776,7 @@ class SyncDashboard(DashboardParts, QDialog):
                     getattr(self.gui, "current_db", None),
                     TOLINO_IGNORE_COLUMN),
             },
-            on_pair=on_pair)
+            on_pair=on_pair, on_ignore=on_ignore)
         if _timing:
             _clicked = getattr(self, "_timing_click", None)
             log_info("TIMING Dialog: Bau %.3fs, ab Klick %.3fs, %d Zeilen"

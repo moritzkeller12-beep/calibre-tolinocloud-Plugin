@@ -234,7 +234,7 @@ class ProblemSolverTests(UiCase):
         opened = []
         parent = self.ui.dialogs.InventoryDialog(rows)
         class Solver:
-            def __init__(self, rows, on_pair=None, parent=None):
+            def __init__(self, rows, on_pair=None, parent=None, on_ignore=None):
                 self.rows, self.feedback = rows, types.SimpleNamespace(
                     text=lambda: "Verbunden.")
             def exec(self):
@@ -462,6 +462,58 @@ class ProblemSolverTests(UiCase):
         self.assertEqual(("changed", "action", False, True),
                          (row["status"], row["group"], row["metadata"],
                           row["upload"]))
+
+    def test_conflict_can_be_ignored_and_is_not_reported_again(self):
+        book = self.local_book(isbn="9780306406157")
+        cloud = self.cloud(authors="Andere", isbn="9780306406157")
+        rows = compare_inventory(
+            {1: book}, {UUID: {"tolino_id": "d1"}}, [cloud], ["EPUB"],
+            read_ids=set())
+        ignored = []
+        parent = self.ui.dialogs.InventoryDialog(
+            rows, on_ignore=lambda *args: ignored.append(args) or True)
+        solver = self.ui.dialogs.ProblemDialog(
+            parent.rows, parent=parent, on_ignore=parent.on_ignore)
+        row = parent.rows[0]
+        self.assertEqual(("review", "conflict"),
+                         (row["status"], row["match_reason"]))
+        self.assertTrue(solver.ignore_conflict(row))
+        self.assertEqual([(UUID, 1, "d1")], ignored)
+        self.assertEqual(("identical", "unchanged", "conflict_ignored"),
+                         (row["status"], row["group"], row["match_reason"]))
+        self.assertEqual(0, solver._cards)
+        self.assertEqual(0, self.ui.dialogs.open_point_count(parent.rows))
+        self.assertFalse(row["upload"])
+        self.assertFalse(row["metadata"])
+
+        rows = compare_inventory(
+            {1: book}, {UUID: {"tolino_id": "d1", "manual_pair": True}},
+            [cloud], ["EPUB"], read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(
+            rows, on_ignore=lambda *args: True)
+        solver = self.ui.dialogs.ProblemDialog(
+            parent.rows, parent=parent, on_ignore=parent.on_ignore)
+        row = parent.rows[0]
+        self.assertEqual(("changed", "action", True),
+                         (row["status"], row["group"], row["metadata"]))
+        self.assertTrue(solver.ignore_conflict(row))
+        self.assertEqual(("identical", "unchanged"),
+                         (row["status"], row["group"]))
+        self.assertFalse(row["metadata"])
+
+        rows = compare_inventory(
+            {1: book}, {UUID: {"tolino_id": "d1"}}, [cloud], ["EPUB"],
+            read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(
+            rows, on_ignore=lambda *args: False)
+        solver = self.ui.dialogs.ProblemDialog(
+            parent.rows, parent=parent, on_ignore=parent.on_ignore)
+        row = parent.rows[0]
+        self.assertFalse(solver.ignore_conflict(row))
+        self.assertEqual(("review", "conflict"),
+                         (row["status"], row["match_reason"]))
+        self.assertEqual("Nicht gespeichert",
+                         self.ui.dialogs.QMessageBox.calls[-1][2])
 
     def test_duplicate_titles_can_be_marked_for_deletion_and_undone(self):
         rows = compare_inventory(

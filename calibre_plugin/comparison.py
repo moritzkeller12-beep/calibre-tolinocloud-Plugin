@@ -7,7 +7,8 @@ from .matching import author_tokens, authors_match, canonical_isbn, is_valid_isb
 
 # Felder, die zu genau EINER Cloud-Kopie gehoeren: nach einem Kopiewechsel
 # wertlos. Dieselbe Liste nutzen Zuruecksetzen und Drei-Wege-Merge.
-COPY_BOUND_FIELDS = ("reading", "collections", "meta_verified_fp", "manual_pair")
+COPY_BOUND_FIELDS = ("reading", "collections", "meta_verified_fp", "manual_pair",
+                     "conflict_ignored")
 
 
 def _file_changed(metadata, previous_entry, format_name):
@@ -33,6 +34,7 @@ _REASON_EXPLANATIONS = {
                   "die richtige Kopie zuordnen."),
     "conflict": ("Autor oder ISBN weichen ab. Mit «Offene Punkte klären» "
                  "Buchangaben abgleichen oder neu hochladen."),
+    "conflict_ignored": "Konflikt ignoriert – die tolino-Kopie bleibt unverändert.",
 }
 
 
@@ -305,7 +307,15 @@ def _matched_status(metadata, remote, old, selected_format, authors,
     # Angaben sind dann eine Metadaten-Änderung, kein neuer Prüffall.
     manual_pair = (bool(old.get("manual_pair"))
                    and str(old.get("tolino_id") or "").strip() == remote["tolino_id"])
-    if _metadata_conflict(remote, authors, local_isbn) and not manual_pair:
+    ignored_conflict = (bool(old.get("conflict_ignored"))
+                        and str(old.get("tolino_id") or "").strip() == remote["tolino_id"])
+    conflict = _metadata_conflict(remote, authors, local_isbn)
+    if conflict and ignored_conflict:
+        # Vom Nutzer ausgenommener Metadaten-Konflikt (z. B. gekauftes
+        # Cloud-Buch): keine Buchangaben-Änderung, keine erneute Meldung.
+        return (("changed" if file_changed else "identical"),
+                "" if file_changed else "conflict_ignored", file_changed)
+    if conflict and not manual_pair:
         return "review", "conflict", file_changed
     same_fields = _same_comparison_fields(metadata, remote)
     current_meta_fp = metadata_fingerprint(metadata)
@@ -356,6 +366,16 @@ def _remember_tolino_match(state, book_uuid, book_id, tolino_id):
     entry["calibre_id"] = book_id
 
 
+def _bind_tolino_copy(state, key, book_id, tolino_id):
+    entry = state_entry(state, key, create=True)
+    previous = str(entry.get("tolino_id") or "").strip()
+    if previous != tolino_id:
+        reset_copy_state(entry)
+    entry["tolino_id"] = tolino_id
+    entry["calibre_id"] = book_id
+    return entry
+
+
 def remember_manual_pair(state, book_uuid, book_id, tolino_id):
     """Eine vom Nutzer gewählte Zuordnung dauerhaft merken.
 
@@ -368,13 +388,25 @@ def remember_manual_pair(state, book_uuid, book_id, tolino_id):
     tolino_id = str(tolino_id or "").strip()
     if not isinstance(state, dict) or not key or not tolino_id:
         return False
-    entry = state_entry(state, key, create=True)
-    previous = str(entry.get("tolino_id") or "").strip()
-    if previous != tolino_id:
-        reset_copy_state(entry)
-    entry["tolino_id"] = tolino_id
-    entry["calibre_id"] = book_id
+    entry = _bind_tolino_copy(state, key, book_id, tolino_id)
     entry["manual_pair"] = True
+    entry.pop("conflict_ignored", None)
+    return True
+
+
+def remember_ignored_conflict(state, book_uuid, book_id, tolino_id):
+    """Metadaten-Konflikt für genau diese tolino-Kopie dauerhaft ignorieren.
+
+    Die Zuordnung bleibt erhalten; es werden weder Buchangaben noch Dateien
+    übertragen und der Konflikt erscheint nicht erneut. Bei einem Kopiewechsel
+    fällt die Entscheidung wie alle kopiegebundenen Werte weg.
+    """
+    key = valid_book_uuid(book_uuid)
+    tolino_id = str(tolino_id or "").strip()
+    if not isinstance(state, dict) or not key or not tolino_id:
+        return False
+    entry = _bind_tolino_copy(state, key, book_id, tolino_id)
+    entry["conflict_ignored"] = True
     return True
 
 

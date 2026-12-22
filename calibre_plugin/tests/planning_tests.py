@@ -10,7 +10,8 @@ import tempfile
 import types
 import unittest
 
-from ..comparison import compare_inventory, remember_manual_pair
+from ..comparison import (compare_inventory, remember_ignored_conflict,
+                          remember_manual_pair)
 from ..inventory import parse_inventory
 from ..planning import (local_metadata, plan_actions, plan_metadata_updates,
                         plan_sync)
@@ -103,6 +104,23 @@ class ComparisonTests(unittest.TestCase):
                          (resolved[0]["status"], resolved[0]["group"]))
         updates = plan_metadata_updates(metadata, state, [], {1})
         self.assertEqual("d1", updates[0].tolino_id)
+
+    def test_an_ignored_conflict_stays_unchanged_for_that_copy(self):
+        metadata = {1: book(authors="Andere Autorin")}
+        state = {}
+        self.assertTrue(remember_ignored_conflict(state, UUID, 1, "d1"))
+        rows = compare_inventory(metadata, state, [cloud()], ["EPUB"])
+        row = rows[0]
+        self.assertEqual(("identical", "unchanged", "conflict_ignored"),
+                         (row["status"], row["group"], row["match_reason"]))
+        self.assertIn("Konflikt ignoriert", row["explanation"])
+        self.assertEqual("d1", state[UUID]["tolino_id"])
+
+        # Eine andere Cloud-Kopie beginnt wieder als offener Konflikt.
+        rows = compare_inventory(
+            metadata, state, [cloud(tolino_id="d2")], ["EPUB"])
+        self.assertEqual(("review", "conflict"),
+                         (rows[0]["status"], rows[0]["match_reason"]))
 
 
 class LocalMetadataTests(unittest.TestCase):

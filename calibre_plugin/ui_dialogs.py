@@ -362,11 +362,12 @@ class InventoryDialog(QDialog):
         return (False, False)
 
     def __init__(self, rows, parent=None, client_factory=None, options=None,
-                 on_pair=None):
+                 on_pair=None, on_ignore=None):
         QDialog.__init__(self, parent)
         self.setWindowTitle(self.TITLE_TEXT)
         self.client_factory = client_factory
         self.on_pair = on_pair
+        self.on_ignore = on_ignore
         # Eine Anmeldung fuer das ganze Fenster: jede Aktion loggte sonst neu
         # ein und rotierte dabei den Refresh-Token.
         self._cached_client, self._technical_visible = None, False
@@ -541,7 +542,8 @@ class InventoryDialog(QDialog):
     def solve_uncertain(self):
         """Dialog «Offene Punkte klären» öffnen und die Tabelle aktualisieren."""
         self._fill_remaining_rows()
-        dialog = ProblemDialog(self.rows, on_pair=self.on_pair, parent=self)
+        dialog = ProblemDialog(self.rows, on_pair=self.on_pair, parent=self,
+                               on_ignore=self.on_ignore)
         feedback = ""
         try:
             dialog.exec()
@@ -1145,13 +1147,15 @@ class ProblemDialog(QDialog):
     starten erst mit «Änderungen synchronisieren».
     """
 
-    def __init__(self, rows, on_pair=None, parent=None, client_factory=None):
+    def __init__(self, rows, on_pair=None, parent=None, client_factory=None,
+                 on_ignore=None):
         QDialog.__init__(self, parent)
         self.setWindowTitle(OPEN_POINTS_TEXT)
         self.setMinimumSize(680, 480)
         self.resize(820, 600)
         self.rows = rows
         self.on_pair = on_pair
+        self.on_ignore = on_ignore
         self.client_factory = client_factory
         self._cached_client, self._call_thread, self._download_path = None, None, ""
         self._cards = 0
@@ -1264,9 +1268,10 @@ class ProblemDialog(QDialog):
         label.setWordWrap(True)
         return label
 
-    def _decision_row(self, layout, button, lead, text):
+    def _decision_row(self, layout, buttons, lead, text):
         row = QHBoxLayout()
-        row.addWidget(button)
+        for button in buttons:
+            row.addWidget(button)
         row.addWidget(self._lead_label(lead, text), 1)
         layout.addLayout(row)
 
@@ -1329,6 +1334,12 @@ class ProblemDialog(QDialog):
 
     def _owner_title(self, tolino_id):
         return self._owner_titles.get(str(tolino_id or ""), "")
+
+    def _ignore_button(self, row):
+        return self._action_button(
+            "Konflikt ignorieren",
+            'Lässt Calibre-Buch und tolino-Kopie unverändert. Der Konflikt wird nicht erneut gemeldet und nichts übertragen.',
+            lambda: self.ignore_conflict(row), valid_book_uuid(row.get("uuid")))
 
     def _delete_button(self, row):
         marked = _IS_DELETED(row)
@@ -1467,7 +1478,7 @@ class ProblemDialog(QDialog):
             if caps["upload"] else
             'Kein Buchformat aus den Upload-Formaten vorhanden.',
             lambda: self.apply_upload(row), caps["upload"])
-        self._button_row(body, meta, upload)
+        self._button_row(body, meta, upload, self._ignore_button(row))
 
     def _add_action_case(self, layout, row):
         if row.get("status") == "new_in_calibre":
@@ -1492,7 +1503,7 @@ class ProblemDialog(QDialog):
             'Hebt die Upload-Auswahl auf.' if selected
             else 'Lädt die Calibre-Datei beim Synchronisieren in tolino hoch.',
             lambda: self.set_upload(row, not selected), row_capabilities(row)["upload"])
-        self._decision_row(body, button,
+        self._decision_row(body, (button,),
             "Vorgemerkt:" if selected else "Nicht vorgemerkt:",
             "wird beim Synchronisieren hochgeladen." if selected
             else "wird nicht hochgeladen.")
@@ -1506,7 +1517,7 @@ class ProblemDialog(QDialog):
             'Hebt die Auswahl für die Buchangaben auf.' if selected
             else 'Übernimmt Titel, Autor und ISBN aus Calibre in die tolino-Kopie.',
             lambda: self.set_metadata(row, not selected), row_capabilities(row)["metadata"])
-        self._decision_row(body, button,
+        self._decision_row(body, (button, self._ignore_button(row)),
             "Vorgemerkt:" if selected else "Nicht vorgemerkt:",
             "Titel, Autor und ISBN werden beim Synchronisieren aktualisiert." if selected
             else "tolino bleibt unverändert.")
@@ -1548,6 +1559,38 @@ class ProblemDialog(QDialog):
 
     def _ensure_pair(self, row):
         return self._save_pair(row, str(row.get("tolino_id") or "").strip())
+
+    def _save_ignore(self, row, tolino_id):
+        key = valid_book_uuid(row.get("uuid"))
+        if not key or not tolino_id: return False
+        if self.on_ignore is None: return True
+        if self.on_ignore(key, row.get("book_id"), tolino_id): return True
+        QMessageBox.warning(
+            self, "Nicht gespeichert",
+            "Der Konflikt konnte nicht gespeichert werden. Bitte erneut "
+            "versuchen. Es wurde nichts geändert.")
+        return False
+
+    def ignore_conflict(self, row):
+        """Metadaten-Konflikt dauerhaft ignorieren; tolino bleibt unverändert."""
+        tolino_id = str(row.get("tolino_id") or "").strip()
+        if row.get("book_id") is None or not tolino_id or _IS_DELETED(row):
+            return False
+        if not self._save_ignore(row, tolino_id):
+            return False
+        if row.get("file_changed"):
+            row["status"], row["group"], row["match_reason"] = "changed", "action", ""
+            row["explanation"] = "Konflikt ignoriert – die Buchdatei unterscheidet sich."
+        else:
+            row["status"], row["group"], row["match_reason"] = "identical", "unchanged", "conflict_ignored"
+            row["explanation"] = "Konflikt ignoriert – die tolino-Kopie bleibt unverändert."
+        row["upload"] = row["metadata"] = False
+        row["manual_action"] = ""
+        self.feedback.setText(
+            "Konflikt ignoriert: «%s». Die tolino-Kopie bleibt unverändert."
+            % (row.get("title") or "Ohne Titel"))
+        self._populate()
+        return True
 
     def _release_candidates(self, candidate_ids, picked_id, paired_row):
         for candidate_id in candidate_ids:
