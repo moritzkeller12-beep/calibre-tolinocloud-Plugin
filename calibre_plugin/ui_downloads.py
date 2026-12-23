@@ -50,11 +50,26 @@ class DownloadSession:
     def thread(self):
         return self._call_thread
 
-    def cloud_client(self):
-        return self.source.get()
-
     def start(self, row):
-        return start_copy_download(self, row)
+        """Download starten; ein laufender Download wird nicht doppelt gestartet."""
+        if self.thread is not None:
+            return False
+        tolino_id = str(row.get("tolino_id") or "").strip()
+        if not tolino_id:
+            QMessageBox.information(self.owner, "Buch nicht in tolino vorhanden",
+                  "Dieses Buch kann nicht aus tolino heruntergeladen werden, "
+                  "weil es im ausgewählten Konto nicht vorhanden ist.")
+            return False
+        path, _ = QFileDialog.getSaveFileName(
+            self.owner, 'Buch herunterladen', download_name(row),
+            'EPUB (*.epub);;PDF (*.pdf)')
+        if not path: return False
+        if self.thread is not None: return False
+        self.path = path
+        self._set_busy(True, "Buch wird heruntergeladen")
+        start_call(self, lambda: self.source.get().download(tolino_id),
+                   self._finished, self._failed)
+        return True
 
     def _set_busy(self, busy, text=""):
         self.busy = bool(busy)
@@ -88,37 +103,15 @@ class DownloadSession:
         self._set_busy(False)
         self.source.clear()
         error_dialog(
-            self.owner, "Download fehlgeschlagen",
-            "Der Download ist fehlgeschlagen. Details stehen im Calibre-Log."
-            "\n\n" + report_error(exc, "Download"), show=True)
+            self.owner, "Herunterladen fehlgeschlagen",
+            "Das Buch konnte nicht heruntergeladen werden. Details stehen im "
+            "Calibre-Log.\n\n" + report_error(exc, "Herunterladen"), show=True)
 
 
 def download_name(row):
     title = str(row.get("title") or "tolino-book")
     title = re.sub(r'[\\/:*?"<>|]', "_", title).strip(" .") or "tolino-book"
     return title + ".epub"
-
-
-def start_copy_download(session, row):
-    """Download starten; ein laufender Download wird nicht doppelt gestartet."""
-    if session.thread is not None:
-        return False
-    tolino_id = str(row.get("tolino_id") or "").strip()
-    if not tolino_id:
-        QMessageBox.information(session.owner, "Buch nicht in tolino vorhanden",
-              "Dieses Buch kann nicht aus tolino heruntergeladen werden, "
-              "weil es im ausgewählten Konto nicht vorhanden ist.")
-        return False
-    path, _ = QFileDialog.getSaveFileName(
-        session.owner, 'Buch herunterladen', download_name(row),
-        'EPUB (*.epub);;PDF (*.pdf)')
-    if not path: return False
-    if session.thread is not None: return False
-    session.path = path
-    session._set_busy(True, "Buchdatei wird aus tolino geladen …")
-    start_call(session, lambda: session.cloud_client().download(tolino_id),
-               session._finished, session._failed)
-    return True
 
 
 def write_download(owner, path, result):

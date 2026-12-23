@@ -56,7 +56,7 @@ def scale_font(widget, scale=1.0, bold=False):
 def divider():
     frame = QFrame()
     frame.setFrameShape(QFrame.Shape.HLine)
-    frame.setFrameShadow(QFrame.Shadow.Sunken)
+    frame.setFrameShadow(QFrame.Shadow.Plain)
     return frame
 
 

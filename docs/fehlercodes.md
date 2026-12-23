@@ -14,7 +14,7 @@ E99.
 | B02 | Browser-Anmeldung nicht abgeschlossen (Fenster zu früh geschlossen, nicht angemeldet oder Zeitüberschreitung) |
 | B03 | Im Zugang ist kein Buchhändler erkennbar |
 | N01 | Verbindung fehlgeschlagen oder Zeitüberschreitung |
-| N02 | tolino-Antwort ungültig oder unvollständig; Bestand, Hochladen, Download, Metadaten, Gerät oder Markierung nicht bestätigt; auch ein unsicherer Link |
+| N02 | tolino-Antwort ungültig oder unvollständig; Bestand, Hochladen, Herunterladen, Buchangaben, Gerät oder Markierung nicht bestätigt; auch ein unsicherer Link |
 | N03 | tolino meldet einen anderen HTTP-Fehler (u. a. 403 ausserhalb der Anmeldung) |
 | S91 | Eine andere Anmeldung oder Erneuerung läuft gerade; bitte kurz warten |
 | E99 | sonstiger Fehler oder Anforderung ohne Wirkung (z. B. Markieren ohne Buch) |

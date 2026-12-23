@@ -722,7 +722,7 @@ class TolinoClient:
         if not isinstance(verified_metadata, dict) or any(
                 verified_metadata.get(key) != value
                 for key, value in fields.items()):
-            raise _n02('tolino hat das Metadaten-Update nicht bestaetigt.', 'tolino hat die Metadaten nicht übernommen.')
+            raise _n02('tolino hat das Metadaten-Update nicht bestaetigt.', 'tolino hat die Buchangaben nicht übernommen.')
         return verified_metadata
 
     def probe_session(self):
@@ -806,13 +806,13 @@ class TolinoClient:
         info = self._request(info_url)
         content_url = (info.get("DownloadInfo") or {}).get("contentUrl")
         if not content_url:
-            raise TolinoApiError("Kein Download-Link in der Antwort.", code="N02", short="tolino hat keinen Download-Link geliefert.")
+            raise TolinoApiError("Kein Download-Link in der Antwort.", code="N02", short="tolino hat keinen Link zum Herunterladen geliefert.")
         try:
             parsed_content_url = urlsplit(str(content_url))
         except (TypeError, ValueError) as exc:
-            raise _n02('Ungültiger Download-Link.', 'tolino hat einen ungültigen Download-Link geliefert.') from exc
+            raise _n02('Ungültiger Download-Link.', 'tolino hat einen ungültigen Link zum Herunterladen geliefert.') from exc
         if parsed_content_url.scheme.casefold() != "https" or not parsed_content_url.hostname:
-            raise _n02('Unsicherer Download-Link.', 'Der Download-Link verwendet keine sichere HTTPS-Verbindung.')
+            raise _n02('Unsicherer Download-Link.', 'Der Link zum Herunterladen verwendet keine sichere HTTPS-Verbindung.')
         headers = {"User-Agent": BROWSER_USER_AGENT}
         host = parsed_content_url.hostname.casefold().rstrip(".")
         authenticated_host = host == 'pageplace.de' or host.endswith('.pageplace.de')
@@ -835,7 +835,7 @@ class TolinoClient:
                 exc.close()
             raise TolinoApiError("Download von Tolino fehlgeschlagen: %s" %
                                  sanitize_error(exc, (self.refresh, self.access)),
-                                 code="N02", short="Der Download von Tolino ist fehlgeschlagen.")
+                                 code="N02", short="Das Buch konnte nicht heruntergeladen werden.")
         if content[:4] not in (b"%PDF", b"PK\x03\x04"):
             # Eine HTML-Fehlerseite oder ein leerer Body ist kein Buch; die
             # Prüfung gehört zum Client, nicht in die aufrufende Oberfläche.

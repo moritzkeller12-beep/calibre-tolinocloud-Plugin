@@ -119,7 +119,7 @@ _ACTION_SPECS = (
                  "deselect": "Hebt die Auswahl für das Hochladen auf.",
                  "disabled": "Kein passendes Dateiformat vorhanden.",
                  "new": "Lädt die Calibre-Datei beim Synchronisieren als neue tolino-Kopie hoch.",
-                 "replace": "Lädt die Calibre-Datei beim Synchronisieren hoch und ersetzt die tolino-Kopie."}),
+                 "replace": "Lädt die Calibre-Datei beim Synchronisieren hoch und ersetzt die tolino-Kopie. Lesestatus, Lesefortschritt und Sammlungen gehen verloren."}),
     _ActionSpec("metadata", "Buchangaben",
                 "Titel, Autor und ISBN ohne Hochladen aktualisieren.",
                 _metadata_first,
@@ -292,7 +292,7 @@ def _scan_rows(rows, include_counts=False, include_index=False):
             ("Kopien ohne Titel in tolino",
              "Lassen sich keinem Buch zuordnen.", titleless),
             ("Nur in tolino", "", tolino_only),
-            ("Weitere tolino-Kopien",
+            ("Nicht zugeordnete Kopien",
              "Keinem Calibre-Buch zugeordnet.", orphans)):
         members = [row for row in members if id(row) not in seen]
         seen.update(id(row) for row in members)
@@ -326,11 +326,17 @@ PAIR_TIP = ("Ordnet dieses Calibre-Buch der gewählten tolino-Kopie zu. "
 IGNORE_TIP = ("Lässt Calibre-Buch und tolino-Kopie unverändert. Der Unterschied "
               "wird nicht erneut gemeldet und nichts übertragen.")
 DOWNLOAD_TIP = "Speichert diese tolino-Kopie sofort als Datei. Der Speicherort wird abgefragt."
-COPY_ACTIONS_HINT = (DOWNLOAD_LABEL + " speichert die Kopie sofort. Löschung vormerken "
-                     "wirkt erst mit «Änderungen synchronisieren».")
 REPLACE_LEAD = "Hochladen ersetzt die tolino-Kopie:"
 LOSS_LEAD = "Ersetzt die tolino-Kopie:"
 LOSS_BODY = "Lesestatus, Lesefortschritt und Sammlungen gehen verloren."
+METADATA_REASON = "Die Angaben unterscheiden sich zwischen Calibre und tolino."
+NO_COPY_REASON = "Keine passende tolino-Kopie gefunden."
+NO_TOLINO_REASON = "Noch nicht in tolino."
+FILE_CHANGED_REASON = "Die Buchdatei unterscheidet sich."
+UPLOAD_CHOSEN_REASON = "Hochladen wurde für dieses Buch gewählt."
+ACTION_HINT = ("«Vorschläge neu anwenden» ersetzt eigene Auswahlen. "
+               "«Alle Aktionen zurücksetzen» lässt gespeicherte "
+               "Buchzuordnungen bestehen.")
 DISABLED_TIPS = {
     "upload_no_book": "Nur in tolino – es gibt keine Calibre-Datei zum Hochladen.",
     "metadata_no_cloud": "Nur in Calibre – es gibt in tolino nichts zu aktualisieren.",
