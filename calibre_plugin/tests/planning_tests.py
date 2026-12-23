@@ -13,8 +13,8 @@ import unittest
 from ..comparison import (compare_inventory, remember_ignored_conflict,
                           remember_manual_pair)
 from ..inventory import parse_inventory
-from ..planning import (local_metadata, plan_actions, plan_metadata_updates,
-                        plan_sync)
+from ..planning import (PlanCounts, local_metadata, plan_actions,
+                        plan_metadata_updates, plan_sync)
 from ..run_context import RunContext
 from ._support import OTHER, UUID, CalibreDatabase
 
@@ -34,6 +34,11 @@ def cloud(**extra):
 
 
 class PlanSyncTests(unittest.TestCase):
+
+    def test_plan_counts_use_hochladen_in_the_progress_text(self):
+        counts = PlanCounts({"meta_updates": [], "collections": 0,
+                             "removals": []}, 2)
+        self.assertEqual("Läuft: 2 Bücher zum Hochladen.", counts.text())
 
     def test_only_selected_book_with_preferred_format_is_planned(self):
         metadata = {1: book(), 2: book(title="Nur PDF", formats=["PDF"]),

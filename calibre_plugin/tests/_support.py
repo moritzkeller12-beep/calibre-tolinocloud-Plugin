@@ -140,6 +140,9 @@ def ui_module_for(test_case, qt_stub):
     # Produktivcode die andere benutzt.
     for module_name in ("calibre_plugin.ui", "calibre_plugin.ui_common",
                         "calibre_plugin.ui_dialogs",
+                        "calibre_plugin.ui_downloads",
+                        "calibre_plugin.ui_problem_dialog",
+                        "calibre_plugin.ui_compare_model",
                         "calibre_plugin.planning",
                         "calibre_plugin.cdp_transport",
                         "calibre_plugin.ui_workers",
@@ -152,7 +155,8 @@ def ui_module_for(test_case, qt_stub):
     # Das Paket hält sonst die Referenz auf das zuvor geladene
     # ui-Modul (anderer Qt-Stub) und `from ... import ui` gäbe genau
     # diese alte Fassung zurück.
-    for attribute in ("ui", "ui_common", "ui_dialogs", "cdp_transport",
+    for attribute in ("ui", "ui_common", "ui_dialogs", "ui_downloads",
+                      "ui_problem_dialog", "ui_compare_model", "cdp_transport",
                       "ui_workers",
                       "ui_auth_workers", "ui_dashboard",
                       "ui_dashboard_parts", "planning", "sync_results"):
@@ -164,6 +168,9 @@ def ui_module_for(test_case, qt_stub):
     ui_module.common = importlib.import_module("calibre_plugin.ui_common")
     ui_module.dashboard = importlib.import_module("calibre_plugin.ui_dashboard")
     ui_module.dialogs = importlib.import_module("calibre_plugin.ui_dialogs")
+    ui_module.downloads = importlib.import_module("calibre_plugin.ui_downloads")
+    ui_module.problem_dialog = importlib.import_module("calibre_plugin.ui_problem_dialog")
+    ui_module.model = importlib.import_module("calibre_plugin.ui_compare_model")
     ui_module.workers = importlib.import_module("calibre_plugin.ui_workers")
     ui_module.sync_results = importlib.import_module("calibre_plugin.sync_results")
     ui_module.auth_workers = importlib.import_module("calibre_plugin.ui_auth_workers")
@@ -178,6 +185,57 @@ def ui_module_for(test_case, qt_stub):
     ui_module._restore_stubs_for_tests = restore_stubs
     test_case.addCleanup(ui_module._restore_stubs_for_tests)
     return ui_module
+
+
+@contextlib.contextmanager
+def real_thread_dialogs():
+    """Dialoge mit echten PyQt6-Threads und Signalen laden, danach sauber zurückbauen."""
+    try:
+        from PyQt6 import QtCore, QtWidgets
+    except ImportError as exc:
+        raise unittest.SkipTest("PyQt6 fehlt: %s" % exc) from exc
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    qt = types.ModuleType("qt")
+    qt_core = types.ModuleType("qt.core")
+    for module in (QtCore, QtWidgets):
+        for name in dir(module):
+            if name.startswith(("Q", "Qt", "pyqt")):
+                setattr(qt_core, name, getattr(module, name))
+    qt.core = qt_core
+    calibre = types.ModuleType("calibre")
+    gui2 = types.ModuleType("calibre.gui2")
+    gui2.error_dialog = gui2.info_dialog = lambda *args, **kwargs: None
+    calibre.gui2 = gui2
+    names = ("qt", "qt.core", "calibre", "calibre.gui2",
+             "calibre_plugin.ui_common", "calibre_plugin.ui_downloads",
+             "calibre_plugin.ui_compare_model",
+             "calibre_plugin.ui_problem_dialog", "calibre_plugin.ui_dialogs")
+    saved = {name: sys.modules.get(name) for name in names}
+    import calibre_plugin
+    attrs = ("ui_common", "ui_downloads", "ui_compare_model",
+             "ui_problem_dialog", "ui_dialogs")
+    package_saved = {name: getattr(calibre_plugin, name, None) for name in attrs}
+    for name in names:
+        sys.modules.pop(name, None)
+    sys.modules.update({"qt": qt, "qt.core": qt_core,
+                        "calibre": calibre, "calibre.gui2": gui2})
+    try:
+        yield types.SimpleNamespace(
+            app=app, QtWidgets=QtWidgets,
+            dialogs=importlib.import_module("calibre_plugin.ui_dialogs"),
+            downloads=importlib.import_module("calibre_plugin.ui_downloads"),
+            problem=importlib.import_module("calibre_plugin.ui_problem_dialog"))
+    finally:
+        for name in names:
+            if saved[name] is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = saved[name]
+        for name in attrs:
+            if package_saved[name] is not None:
+                setattr(calibre_plugin, name, package_saved[name])
+            elif hasattr(calibre_plugin, name):
+                delattr(calibre_plugin, name)
 
 
 class UiCase(unittest.TestCase):

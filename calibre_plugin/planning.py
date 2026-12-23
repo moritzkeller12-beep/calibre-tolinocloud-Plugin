@@ -339,7 +339,9 @@ class PlanCounts:
         """Überschrift der geplanten Aktionen."""
         parts = []
         if self.uploads:
-            parts.append('%d %s' % (self.uploads, plural(self.uploads, 'Upload', 'Uploads')))
+            parts.append('%d %s' % (
+                self.uploads,
+                plural(self.uploads, 'Buch zum Hochladen', 'Bücher zum Hochladen')))
         if self.removals:
             parts.append('%d %s' % (self.removals, plural(self.removals, 'Löschung', 'Löschungen')))
         if self.metadata:

@@ -6,7 +6,7 @@ from .partners import PARTNERS
 from .tolino import log_warning, sanitize_error
 from qt.core import (QComboBox, QDialog, QFormLayout, QGroupBox,
                      QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar,
-                     QPushButton, QVBoxLayout, Qt)
+                     QPushButton, QToolButton, QVBoxLayout, Qt)
 from .ui_common import (COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP,
                         LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP, divider, scale_font)
 
@@ -73,7 +73,7 @@ def _ask(dialog, title, text):
 
 
 def confirm_deletions(dialog, removals, titles=None):
-    """Ausdrücklich markierte Cloud-Kopien vor dem Löschen bestätigen."""
+    """Ausdrücklich vorgemerkte tolino-Kopien vor dem Löschen bestätigen."""
     titles = titles if isinstance(titles, dict) else {}
     lines = []
     for _key, tolino_id in removals:
@@ -87,7 +87,7 @@ def confirm_deletions(dialog, removals, titles=None):
 
 
 def confirm_replacements(dialog, jobs):
-    """Ersetzen einer vorhandenen Cloud-Kopie vorher ansprechen."""
+    """Ersetzen einer vorhandenen tolino-Kopie vorher ansprechen."""
     titles = ["- %s" % job.label() for job in jobs[:20]]
     count = len(jobs)
     if count == 1:
@@ -215,15 +215,45 @@ class DashboardParts:
                 ("Aktives Konto", self.account_select), ("", self.account_new)):
             form.addRow(label, widget)
         form.addRow(divider())
-        form.addRow(_section_label("Erweiterte Angaben"))
-        for label, widget in (
+        self.advanced_toggle = QToolButton()
+        self.advanced_toggle.setText("Erweiterte Angaben")
+        self.advanced_toggle.setCheckable(True)
+        self.advanced_toggle.setChecked(False)
+        self.advanced_toggle.setAutoRaise(True)
+        self.advanced_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.advanced_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        scale_font(self.advanced_toggle, bold=True)
+        self.advanced_toggle.toggled.connect(self._toggle_advanced_fields)
+        form.addRow(self.advanced_toggle)
+        self._advanced_fields = []
+        for label_text, widget in (
                 ("Buchhändler", self.partner),
                 ("Gerätekennung", self.hardware),
                 ("Zugangstoken", self.refresh)):
+            label = QLabel(label_text)
             form.addRow(label, widget)
+            self._advanced_fields.extend((label, widget))
+        self._toggle_advanced_fields(False)
         form.addRow(divider())
         form.addRow("", self.logout_button)
         form.addRow("", self.account_remove)
+
+    def _toggle_advanced_fields(self, visible):
+        visible = bool(visible)
+        for widget in getattr(self, "_advanced_fields", ()):
+            widget.setVisible(visible)
+        toggle = getattr(self, "advanced_toggle", None)
+        if toggle is not None:
+            toggle.setArrowType(
+                Qt.ArrowType.DownArrow if visible else Qt.ArrowType.RightArrow)
+            toggle.setToolTip(
+                "Buchhändler, Gerätekennung und Zugangstoken ausblenden."
+                if visible else
+                "Buchhändler, Gerätekennung und Zugangstoken anzeigen.")
+        dialog = getattr(self, "settings_dialog", None)
+        if dialog is not None and dialog.isVisible():
+            dialog.adjustSize()
 
     def create_columns(self, label):
         database = getattr(self.gui, "current_db", None)

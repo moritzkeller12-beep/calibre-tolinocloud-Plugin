@@ -397,7 +397,7 @@ class SyncWorker(_CancellableWorker):
                 partial(self._client.upload, job.path))
             if not ok:
                 self._finish_operation(meta_operation, OP_SKIPPED,
-                                       reason="Upload fehlgeschlagen")
+                                       reason="Hochladen fehlgeschlagen")
                 self._advance("Fehlgeschlagen: %s" % job.label())
                 self._advance()
                 continue

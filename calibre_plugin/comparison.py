@@ -46,7 +46,7 @@ def _row_explanation(status, match_reason, file_changed):
         if match_reason == "title_author": return "Titel und Autor stimmen mit tolino überein."
         return 'In beiden vorhanden, keine Unterschiede in den geprüften Angaben gefunden.'
     if status == "new_in_calibre": return "Noch nicht in tolino – kann hochgeladen werden."
-    return "Nur die Buchangaben unterscheiden sich – ein erneuter Upload ist nicht nötig."
+    return "Nur die Buchangaben unterscheiden sich – ein erneutes Hochladen ist nicht nötig."
 
 
 def _same_comparison_fields(metadata, remote):
@@ -395,10 +395,10 @@ def remember_manual_pair(state, book_uuid, book_id, tolino_id):
 
 
 def remember_ignored_conflict(state, book_uuid, book_id, tolino_id):
-    """Metadaten-Konflikt für genau diese tolino-Kopie dauerhaft ignorieren.
+    """Unterschied für genau diese tolino-Kopie dauerhaft ignorieren.
 
     Die Zuordnung bleibt erhalten; es werden weder Buchangaben noch Dateien
-    übertragen und der Konflikt erscheint nicht erneut. Bei einem Kopiewechsel
+    übertragen und der Unterschied erscheint nicht erneut. Bei einem Kopiewechsel
     fällt die Entscheidung wie alle kopiegebundenen Werte weg.
     """
     key = valid_book_uuid(book_uuid)

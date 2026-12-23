@@ -681,7 +681,7 @@ class TolinoClient:
         data = self._request(BASE_URL + '/upload', 'POST', body, content_type=content_type)
         deliverable = (data.get("metadata") or {}).get("deliverableId")
         if not deliverable:
-            raise TolinoApiError("Upload ohne deliverableId in der Antwort.", code="N02", short="tolino hat den Upload nicht bestätigt.")
+            raise TolinoApiError("Hochladen ohne deliverableId in der Antwort.", code="N02", short="tolino hat das Hochladen nicht bestätigt.")
         return str(deliverable)
 
     def upload_cover(self, deliverable_id, data, suffix=".jpg"):

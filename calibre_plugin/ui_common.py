@@ -216,7 +216,7 @@ def _failed_operations(outcome):
 def _skip_followups(outcome):
     """Übersprungene Folgeschritte eines bereits gemeldeten Fehlers.
 
-    Ein fehlgeschlagener Upload lässt seinen Metadatenschritt aus; dessen
+    Ein fehlgeschlagenes Hochladen lässt seinen Metadatenschritt aus; dessen
     «übersprungen» ist keine zweite Störung, sondern die Folge des Fehlers,
     der im Bericht schon einzeln steht.
     """
@@ -225,7 +225,7 @@ def _skip_followups(outcome):
     return sum(1 for item in outcome.get('operations') or ()
                if isinstance(item, dict)
                and item.get('status') == OP_SKIPPED
-               and 'upload fehlgeschlagen' in str(
+               and 'hochladen fehlgeschlagen' in str(
                    item.get('reason') or '').casefold())
 
 

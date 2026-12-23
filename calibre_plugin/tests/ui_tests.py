@@ -7,11 +7,72 @@ import copy
 import os
 import shutil
 import tempfile
+import time
 import types
+import unittest
 from unittest.mock import mock_open, patch
 
 from ..comparison import compare_inventory
 from ._support import OTHER, RecordingMenu, UUID, SyncThread, UiCase
+
+
+class RealDialogThreadTests(unittest.TestCase):
+
+    def test_real_thread_download_failure_restores_both_dialogs(self):
+        from ._support import real_thread_dialogs
+
+        class FailingClient:
+            def download(self, _book_id):
+                raise RuntimeError("Netzfehler")
+
+        with real_thread_dialogs() as env:
+            files, errors = [], []
+            env.downloads.QFileDialog = types.SimpleNamespace(
+                getSaveFileName=lambda *args: files.append(args)
+                or ("/tmp/e2e.epub", ""))
+            env.dialogs.error_dialog = lambda *args, **kwargs: errors.append(args)
+            env.problem.error_dialog = lambda *args, **kwargs: errors.append(args)
+
+            def wait_for(count, thread):
+                deadline = time.monotonic() + 3
+                while len(errors) < count and time.monotonic() < deadline:
+                    env.app.processEvents()
+                    time.sleep(0.01)
+                env.app.processEvents()
+                if thread is not None:
+                    self.assertTrue(thread.wait(2000))
+
+            dialog = env.dialogs.InventoryDialog(comparison_rows(read_ids=set()))
+            dialog.table.selectRow(0)
+            dialog._cached_client = FailingClient()
+            dialog.download_selected()
+            wait_for(1, dialog._call_thread)
+            self.assertEqual(1, len(files))
+            self.assertIsNone(dialog._call_thread)
+            self.assertIsNone(dialog._cached_client)
+            self.assertTrue(dialog.table.isEnabled())
+
+            rows = compare_inventory(
+                {}, {}, [{"tolino_id": "d2", "title": "Nur in tolino",
+                          "authors": "B", "isbn": ""}], ["EPUB"],
+                read_ids=set())
+            parent = env.dialogs.InventoryDialog(rows)
+            solver = env.dialogs.ProblemDialog(parent.rows, parent=parent)
+            row = next(row for row in parent.rows
+                       if row.get("tolino_id") == "d2")
+            button = next(button for button in solver.findChildren(
+                env.QtWidgets.QPushButton)
+                if button.text() == "Buch herunterladen …")
+            solver._cached_client = FailingClient()
+            parent._cached_client = object()
+            self.assertTrue(solver.download_copy(row))
+            wait_for(2, solver._call_thread)
+            self.assertEqual(2, len(files))
+            self.assertIsNone(solver._call_thread)
+            self.assertIsNone(solver._cached_client)
+            self.assertIsNone(parent._cached_client)
+            self.assertTrue(button.isEnabled())
+            self.assertEqual(2, len(errors))
 
 
 def comparison_rows(**kwargs):
@@ -65,7 +126,7 @@ def select_rows(table, rows):
 
 def mark_unread(dialog):
     select_rows(dialog.table, [0])
-    dialog.set_column_for_marked_rows("read", False, "sind bereits ungelesen")
+    dialog.set_column_for_marked_rows("read", False)
 
 
 def visible_texts(widget):
@@ -158,6 +219,16 @@ class DashboardLayoutTests(UiCase):
         labels = [label.text() for label in dashboard.findChildren(
             self.ui.dialogs.QLabel)]
         self.assertNotIn("Upload-Formate und Konten", labels)
+        self.assertFalse(dashboard.advanced_toggle.isChecked())
+        self.assertTrue(dashboard.hardware.isHidden())
+        self.assertTrue(dashboard.refresh.isHidden())
+        self.assertTrue(dashboard.partner.isHidden())
+        dashboard.advanced_toggle.setChecked(True)
+        self.assertFalse(dashboard.hardware.isHidden())
+        self.assertFalse(dashboard.refresh.isHidden())
+        self.assertFalse(dashboard.partner.isHidden())
+        dashboard.advanced_toggle.setChecked(False)
+        self.assertTrue(dashboard.hardware.isHidden())
         dashboard.close()
 
 
@@ -194,6 +265,110 @@ class InventoryDialogTests(UiCase):
         dialog.apply_recommended()
         self.assertEqual({1}, dialog._selected_book_ids("upload"))
         self.assertEqual(1, dialog._selection_counts()["work"])
+
+    def test_long_titles_and_hints_are_elided_with_full_tooltips(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtWidgets import QApplication
+
+        row = copy.deepcopy(comparison_rows()[0])
+        long_title = (
+            "Ein sehr langer deutscher Buchtitel über die Reise durch die "
+            "Weiten der Galaxis " * 4).strip()
+        long_hint = (
+            "Ein sehr langer Hinweis mit allen Einzelheiten zum Vergleich "
+            "und zur Entscheidung " * 6).strip()
+        row["title"] = long_title
+        row["explanation"] = long_hint
+        dialog = self._dialog([row])
+        self.assertFalse(dialog.table.wordWrap())
+        self.assertEqual(Qt.TextElideMode.ElideRight,
+                         dialog.table.textElideMode())
+        title_item = dialog.table.item(0, dialog.TITLE_COLUMN)
+        hint_item = dialog.table.item(0, dialog.HINT_COLUMN)
+        self.assertEqual(long_title, title_item.text())
+        self.assertEqual(long_title, title_item.toolTip())
+        self.assertEqual(long_hint, hint_item.text())
+        self.assertEqual(long_hint, hint_item.toolTip())
+        dialog.show()
+        QApplication.processEvents()
+        self.assertLessEqual(dialog.table.rowHeight(0), 40)
+
+    def test_batch_feedback_uses_a_complete_sentence(self):
+        dialog = self._dialog()
+        select_rows(dialog.table, [0])
+        dialog.set_column_for_marked_rows("read", False)
+        self.assertEqual(
+            "Lesestatus für 1 von 1 ausgewählten Büchern auf ungelesen gesetzt.",
+            dialog.action_feedback.text())
+
+    def _no_change_message(self, key, value, count):
+        base = copy.deepcopy(comparison_rows(read_ids=set())[0])
+        rows = []
+        for index in range(count):
+            row = copy.deepcopy(base)
+            row["tolino_id"] = "d%d" % (index + 1)
+            rows.append(row)
+        dialog = self.ui.dialogs.InventoryDialog(rows)
+        for row in dialog.rows:
+            if key == "read":
+                row["read"].chosen = bool(value)
+            else:
+                row[key] = bool(value)
+        select_rows(dialog.table, list(range(count)))
+        dialog.set_column_for_marked_rows(key, value)
+        self.assertEqual("Nichts geändert",
+                         self.ui.dialogs.QMessageBox.calls[-1][2])
+        return self.ui.dialogs.QMessageBox.calls[-1][3]
+
+    def test_no_change_messages_cover_every_action_and_number(self):
+        expected = {
+            ("upload", True): (
+                "schon zum Hochladen ausgewählt oder hat keine Datei",
+                "schon zum Hochladen ausgewählt oder haben keine Datei"),
+            ("upload", False): (
+                "schon abgewählt oder hat keine Datei",
+                "schon abgewählt oder haben keine Datei"),
+            ("metadata", True): (
+                "schon für Buchangaben ausgewählt oder liegt nicht in tolino",
+                "schon für Buchangaben ausgewählt oder liegen nicht in tolino"),
+            ("metadata", False): (
+                "schon für Buchangaben abgewählt oder liegt nicht in tolino",
+                "schon für Buchangaben abgewählt oder liegen nicht in tolino"),
+            ("read", True): (
+                "schon als gelesen markiert oder liegt nicht in tolino",
+                "schon als gelesen markiert oder liegen nicht in tolino"),
+            ("read", False): (
+                "bereits ungelesen oder liegt nicht in tolino",
+                "bereits ungelesen oder liegen nicht in tolino"),
+        }
+        for (key, value), singular in expected.items():
+            with self.subTest(key=key, value=value, count=1):
+                self.assertEqual(
+                    "Es wurde nichts geändert: Das ausgewählte Buch ist "
+                    + singular[0] + ".",
+                    self._no_change_message(key, value, 1))
+            with self.subTest(key=key, value=value, count=2):
+                self.assertEqual(
+                    "Es wurde nichts geändert: Die ausgewählten Bücher sind "
+                    + singular[1] + ".",
+                    self._no_change_message(key, value, 2))
+
+    def test_skipped_feedback_is_grammatical(self):
+        local_only = {"uuid": OTHER, "title": "Nur lokal", "authors": "A",
+                      "isbn": "", "formats": ["EPUB"]}
+        mixed = self.ui.dialogs.InventoryDialog(compare_inventory(
+            {1: {"uuid": UUID, "title": "Der Schwarm",
+                 "authors": "Andere Autorin", "isbn": "9780306406157",
+                 "formats": ["EPUB"]}, 2: local_only},
+            {UUID: {"tolino_id": "d1"}},
+            [{"tolino_id": "d1", "title": "Der Schwarm",
+              "authors": "Frank Schätzing", "isbn": "9780306406157"}],
+            ["EPUB"], read_ids=set()))
+        select_rows(mixed.table, list(range(len(mixed.rows))))
+        mixed.set_column_for_marked_rows("metadata", True)
+        self.assertEqual(
+            "Buchangaben für 1 von 2 ausgewählten Büchern ausgewählt; "
+            "1 übersprungen.", mixed.action_feedback.text())
 
     def test_lazy_rows_keep_the_stored_read_choice(self):
         """Auch beim Nachfuellen ab Zeile 400 kippt Qt keine Auswahl.
@@ -314,7 +489,7 @@ class ProblemSolverTests(UiCase):
         row = parent.rows[0]
         self.assertEqual(("d1", "ignored", True),
                          (row["tolino_id"], row["group"], row["ignored"]))
-        self.assertEqual(0, self.ui.dialogs.open_point_count(parent.rows))
+        self.assertEqual(0, self.ui.model.open_point_count(parent.rows))
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         self.assertEqual(0, solver._cards)
 
@@ -390,7 +565,7 @@ class ProblemSolverTests(UiCase):
         parent._cached_client = types.SimpleNamespace(
             download=lambda book_id: b"PK" if book_id == "d2" else b"wrong")
         paths, messages = [], []
-        with patch.multiple(self.ui.dialogs,
+        with patch.multiple(self.ui.downloads,
                 QFileDialog=types.SimpleNamespace(getSaveFileName=lambda *args: paths.append(args) or ("/tmp/von-dialog.epub", "")),
                 start_call=lambda _dialog, call, done, _failed: done(call()),
                 info_dialog=lambda *args, **kwargs: messages.append(args)), \
@@ -400,6 +575,50 @@ class ProblemSolverTests(UiCase):
         opened.assert_called_once_with("/tmp/von-dialog.epub", "wb")
         opened().write.assert_called_once_with(b"PK")
         self.assertEqual("Buch gespeichert", messages[-1][1])
+
+    def test_compare_window_has_only_sync_as_default_button(self):
+        from PyQt6.QtWidgets import QApplication, QPushButton
+
+        dialog = self.ui.dialogs.InventoryDialog(comparison_rows())
+        dialog.show()
+        QApplication.processEvents()
+        cancel = next(button for button in dialog.findChildren(QPushButton)
+                      if button.text() == "Schliessen")
+        self.assertFalse(cancel.autoDefault())
+        self.assertTrue(dialog.confirm.isDefault())
+        cancel.setFocus()
+        QApplication.processEvents()
+        self.assertFalse(cancel.isDefault())
+        self.assertTrue(dialog.confirm.isDefault())
+        dialog.hide()
+
+    def test_case_buttons_never_activate_on_enter(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QApplication, QComboBox, QPushButton
+
+        rows = compare_inventory(
+            {1: self.local_book(authors="Niemand")}, {},
+            [self.cloud(authors="Unbekannt")], ["EPUB"], read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(rows)
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        buttons = solver.findChildren(QPushButton)
+        self.assertTrue(buttons)
+        self.assertTrue(all(not button.autoDefault() and not button.isDefault()
+                            for button in buttons))
+        solver.show()
+        QApplication.processEvents()
+        combo = solver.findChild(QComboBox)
+        self.assertIsNotNone(combo)
+        combo.setFocus()
+        QApplication.processEvents()
+        local = next(row for row in parent.rows if row["book_id"] == 1)
+        QTest.keyClick(combo, Qt.Key.Key_Return)
+        QApplication.processEvents()
+        self.assertEqual("", local["tolino_id"])
+        self.assertEqual(2, len(parent.rows))
+        self.assertTrue(solver.isVisible())
+        solver.hide()
 
     def test_changed_file_gets_upload_card(self):
         book = self.local_book(isbn="9780306406157")
@@ -432,7 +651,7 @@ class ProblemSolverTests(UiCase):
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         self.assertEqual(3, solver._cards)
         self.assertEqual(solver._cards,
-                         self.ui.dialogs.open_point_count(parent.rows))
+                         self.ui.model.open_point_count(parent.rows))
         labels = visible_texts(solver)
         self.assertIn("Zuordnen", labels)
         self.assertIn("Weitere Kopien", labels)
@@ -513,7 +732,7 @@ class ProblemSolverTests(UiCase):
         self.assertEqual(("identical", "unchanged", "conflict_ignored"),
                          (row["status"], row["group"], row["match_reason"]))
         self.assertEqual(0, solver._cards)
-        self.assertEqual(0, self.ui.dialogs.open_point_count(parent.rows))
+        self.assertEqual(0, self.ui.model.open_point_count(parent.rows))
         self.assertFalse(row["upload"])
         self.assertFalse(row["metadata"])
 
@@ -555,7 +774,7 @@ class ProblemSolverTests(UiCase):
         self.assertEqual(["duplicate_tolino", "duplicate_tolino"],
                          [row["status"] for row in rows])
         parent = self.ui.dialogs.InventoryDialog(rows)
-        self.assertEqual(2, self.ui.dialogs.open_point_count(parent.rows))
+        self.assertEqual(2, self.ui.model.open_point_count(parent.rows))
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         first = parent.rows[0]
         self.assertTrue(solver.toggle_delete(first))
@@ -616,6 +835,10 @@ class CloudDeleteTests(UiCase):
         self.assertIsNone(outside.rows[0].get("delete_cloud"))
         self.assertEqual("Nichts zu löschen",
                          self.ui.dialogs.QMessageBox.calls[-1][2])
+        self.assertEqual(
+            "Es wurde nichts geändert: Das ausgewählte Buch liegt nicht in "
+            "tolino oder ist bereits zum Löschen vorgemerkt.",
+            self.ui.dialogs.QMessageBox.calls[-1][3])
 
         empty = self.ui.dialogs.InventoryDialog(compare_inventory(
             {1: book(UUID, "Nur lokal")}, {}, [], ["EPUB"]))
@@ -629,7 +852,7 @@ class CloudDeleteTests(UiCase):
 
         dialog.table.selectRow(index["d1"])
         dialog_calls = []
-        with patch.multiple(self.ui.dialogs,
+        with patch.multiple(self.ui.downloads,
                 QFileDialog=types.SimpleNamespace(getSaveFileName=lambda *_args: dialog_calls.append(_args) or ("/tmp/from-dialog.epub", "")),
                 start_call=lambda _dialog, call, done, _failed: done(call()),
                 info_dialog=lambda *_args, **_kwargs: None), \
@@ -651,7 +874,7 @@ class DownloadBusyTests(UiCase):
         select_rows(dialog.table, [0])
         dialog._call_thread = object()
         calls = []
-        with patch.object(self.ui.dialogs, "QFileDialog",
+        with patch.object(self.ui.downloads, "QFileDialog",
                           types.SimpleNamespace(getSaveFileName=lambda *args:
                               calls.append(args) or ("/tmp/nie.epub", ""))):
             dialog.download_selected()
@@ -678,7 +901,7 @@ class DownloadBusyTests(UiCase):
         self.assertEqual(1, len(buttons))
         self.assertTrue(buttons[0].isEnabled())
         solver._call_thread = object()
-        with patch.object(self.ui.dialogs, "QFileDialog",
+        with patch.object(self.ui.downloads, "QFileDialog",
                           types.SimpleNamespace(getSaveFileName=lambda *args:
                               calls.append(args) or ("/tmp/nie.epub", ""))):
             self.assertFalse(solver.download_copy(row))
@@ -687,6 +910,51 @@ class DownloadBusyTests(UiCase):
         self.assertFalse(buttons[0].isEnabled())
         solver._set_download_busy(False)
         self.assertTrue(buttons[0].isEnabled())
+
+    def test_real_start_call_failure_restores_actions(self):
+        from PyQt6.QtWidgets import QPushButton
+
+        class FailingClient:
+            def download(self, _book_id):
+                raise RuntimeError("Netzfehler")
+
+        dialog = self.ui.dialogs.InventoryDialog(
+            comparison_rows(read_ids=set()))
+        select_rows(dialog.table, [0])
+        files, errors = [], []
+        rows = compare_inventory(
+            {}, {}, [{"tolino_id": "d2", "title": "Nur in tolino",
+                      "authors": "B", "isbn": ""}], ["EPUB"],
+            read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(rows)
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        row = next(row for row in parent.rows if row.get("tolino_id") == "d2")
+        button = next(button for button in solver.findChildren(QPushButton)
+                      if button.text() == "Buch herunterladen …")
+        with patch.object(self.ui.downloads, "QFileDialog",
+                          types.SimpleNamespace(getSaveFileName=lambda *args:
+                              files.append(args) or ("/tmp/async.epub", ""))), \
+             patch.object(self.ui.dialogs, "error_dialog",
+                          lambda *args, **kwargs: errors.append(args)), \
+             patch.object(self.ui.problem_dialog, "error_dialog",
+                          lambda *args, **kwargs: errors.append(args)):
+            dialog._cached_client = FailingClient()
+            dialog.download_selected()
+            self.assertEqual(1, len(files))
+            self.assertIsNone(dialog._call_thread)
+            self.assertIsNone(dialog._cached_client)
+            self.assertTrue(dialog.table.isEnabled())
+            self.assertEqual(1, len(errors))
+
+            solver._cached_client = FailingClient()
+            parent._cached_client = object()
+            self.assertTrue(solver.download_copy(row))
+            self.assertEqual(2, len(files))
+            self.assertIsNone(solver._call_thread)
+            self.assertIsNone(solver._cached_client)
+            self.assertIsNone(parent._cached_client)
+            self.assertTrue(button.isEnabled())
+            self.assertEqual(2, len(errors))
 
     def test_summary_counts_and_open_points_share_classification(self):
         book = {"uuid": UUID, "title": "Der Schwarm",
@@ -698,13 +966,13 @@ class DownloadBusyTests(UiCase):
               "authors": "Frank Schätzing", "isbn": "9780306406157"}],
             ["EPUB"], read_ids=set())
         dialog = self.ui.dialogs.InventoryDialog(rows)
-        counts, cases = self.ui.dialogs._classify_rows(
+        scan = self.ui.model._scan_rows(
             dialog.rows, include_counts=True)
-        self.assertEqual(counts, dialog._selection_counts())
-        self.assertNotIn("undecided", counts)
-        self.assertEqual(self.ui.dialogs.open_point_count(dialog.rows),
-                         self.ui.dialogs._open_case_count(cases))
-        self.assertEqual(1, self.ui.dialogs.open_point_count(dialog.rows))
+        self.assertEqual(scan.counts, dialog._selection_counts())
+        self.assertNotIn("undecided", scan.counts)
+        self.assertEqual(self.ui.model.open_point_count(dialog.rows),
+                         self.ui.model._open_case_count(scan.cases))
+        self.assertEqual(1, self.ui.model.open_point_count(dialog.rows))
 
 
 class DownloadTargetTests(UiCase):
@@ -727,11 +995,11 @@ class DownloadTargetTests(UiCase):
             calls.append(args)
             return answers[len(calls) - 1]
 
-        with patch.object(self.ui.dialogs, "QFileDialog",
+        with patch.object(self.ui.downloads, "QFileDialog",
                           types.SimpleNamespace(getSaveFileName=choose)), \
-             patch.object(self.ui.dialogs, "start_call",
+             patch.object(self.ui.downloads, "start_call",
                           lambda _dialog, call, done, _failed: done(call())), \
-             patch.object(self.ui.dialogs, "info_dialog",
+             patch.object(self.ui.downloads, "info_dialog",
                           lambda *args, **kwargs: messages.append(args)):
             dialog.download_selected()
         return calls, messages
