@@ -256,6 +256,7 @@ class SyncDashboard(DashboardParts, QDialog):
         self.refresh.setText("")
         self.formats.setText(", ".join(values["preferred_formats"]))
         self.update_status()
+        self._refresh_columns_hint()
         mirror_account_reading(self, self.account_name)
 
     def open_settings(self):

@@ -1,5 +1,6 @@
 """Aufbau und Bestätigungen des Sync-Dashboards."""
 from calibre.gui2 import error_dialog, info_dialog
+from .config import columns_hint_pending, remember_columns_hint
 from .identifiers import display_title
 from .library import (COLUMN_KIND_NAMES, COLUMN_PURPOSES, CUSTOM_COLUMNS,
                       create_custom_columns, existing_custom_columns)
@@ -7,7 +8,7 @@ from .partners import PARTNERS
 from .tolino import log_warning, sanitize_error
 from qt.core import (QComboBox, QDialog, QFormLayout, QGroupBox,
                      QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar,
-                     QPushButton, QToolButton, QVBoxLayout, Qt)
+                     QPushButton, QToolButton, QVBoxLayout, QWidget, Qt)
 from .ui_common import (COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP,
                         LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP, divider, scale_font)
 
@@ -176,8 +177,39 @@ class DashboardParts:
         root.addSpacing(4)
         root.addWidget(self.primary)
         root.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.columns_hint = QWidget()
+        hint_row = QHBoxLayout(self.columns_hint)
+        hint_row.setContentsMargins(0, 0, 0, 0)
+        hint_label = QLabel(
+            "Calibre-Spalten sind optional. In den Einstellungen lassen "
+            "sie sich einzeln anlegen und erklären ihren Zweck.")
+        hint_label.setWordWrap(True)
+        hint_row.addWidget(hint_label, 1)
+        dismiss = _button(
+            "Verstanden", "Blendet diesen Hinweis dauerhaft aus.",
+            self.dismiss_columns_hint)
+        dismiss.setAutoDefault(False)
+        hint_row.addWidget(dismiss)
+        self.columns_hint.setVisible(False)
+        root.addWidget(self.columns_hint)
         root.addWidget(self.progress_label)
         root.addWidget(self.progress)
+
+    def _refresh_columns_hint(self):
+        """Einmaligen Spaltenhinweis nur beim ersten Start zeigen."""
+        try:
+            visible = columns_hint_pending()
+        except Exception as exc:
+            log_warning("Hinweis zu Calibre-Spalten konnte nicht geladen "
+                        "werden: %s" % sanitize_error(exc))
+            visible = False
+        self.columns_hint.setVisible(bool(visible))
+
+    def dismiss_columns_hint(self):
+        self.columns_hint.setVisible(False)
+        if not remember_columns_hint():
+            log_warning("Hinweis zu Calibre-Spalten konnte nicht gespeichert "
+                        "werden.")
 
     def _build_transfer_settings(self):
         form = self.settings_dialog.transfer_form

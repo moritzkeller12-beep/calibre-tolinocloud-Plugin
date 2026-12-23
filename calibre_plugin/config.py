@@ -563,6 +563,30 @@ def account_secrets(account_name):
     return tuple(token for token in tokens if token)
 
 
+COLUMNS_HINT_KEY = "columns_hint_shown"
+
+
+def columns_hint_pending():
+    """True, solange der einmalige Hinweis zu den Calibre-Spalten fehlt."""
+    with _SETTINGS_LOCK:
+        if not _reload(): return False
+        return not bool(PREFERENCES.get(COLUMNS_HINT_KEY, False))
+
+
+def remember_columns_hint():
+    """Den einmaligen Hinweis zu den Calibre-Spalten dauerhaft ausblenden."""
+    with settings_write_lock():
+        if not _reload(): return False
+        previous = PREFERENCES.get(COLUMNS_HINT_KEY, None)
+        PREFERENCES.update({COLUMNS_HINT_KEY: True})
+        if _commit(): return True
+        if previous is None:
+            dict.pop(PREFERENCES, COLUMNS_HINT_KEY, None)
+        else:
+            dict.__setitem__(PREFERENCES, COLUMNS_HINT_KEY, previous)
+        return False
+
+
 def remove_account(name):
     """Remove one saved account and select a remaining account."""
     with settings_write_lock():

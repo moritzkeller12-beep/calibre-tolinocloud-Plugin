@@ -22,6 +22,18 @@ class AccountTests(PreferencesCase):
         self.assertEqual("A", config.settings()["active_account"])
 
 
+class ColumnsHintTests(PreferencesCase):
+
+    def test_columns_hint_is_shown_until_acknowledged(self):
+        self.assertTrue(config.columns_hint_pending())
+        with patch.object(config.PREFERENCES, "commit",
+                          side_effect=PermissionError("gesperrt")):
+            self.assertFalse(config.remember_columns_hint())
+        self.assertTrue(config.columns_hint_pending())
+        self.assertTrue(config.remember_columns_hint())
+        self.assertFalse(config.columns_hint_pending())
+
+
 class TokenTests(PreferencesCase):
 
 

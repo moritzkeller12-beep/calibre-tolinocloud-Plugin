@@ -340,6 +340,33 @@ class DashboardLayoutTests(UiCase):
         self.assertNotIn("#tolino_id", labels)
         dashboard.close()
 
+    def test_first_start_columns_hint_is_dismissed(self):
+        class Dashboard(self.ui.dashboard.SyncDashboard):
+            def load_values(self):
+                pass
+
+            def check_update(self):
+                pass
+
+        dashboard = Dashboard(None)
+        self.addCleanup(dashboard.deleteLater)
+        with patch("calibre_plugin.ui_dashboard_parts.columns_hint_pending",
+                   return_value=True), \
+                patch("calibre_plugin.ui_dashboard_parts.remember_columns_hint",
+                      return_value=True) as remember:
+            dashboard._refresh_columns_hint()
+            self.assertFalse(dashboard.columns_hint.isHidden())
+            labels = [label.text() for label in
+                      dashboard.columns_hint.findChildren(
+                          self.ui.dialogs.QLabel)]
+            self.assertIn(
+                "Calibre-Spalten sind optional. In den Einstellungen lassen "
+                "sie sich einzeln anlegen und erklären ihren Zweck.", labels)
+            dashboard.dismiss_columns_hint()
+            self.assertTrue(dashboard.columns_hint.isHidden())
+            remember.assert_called_once_with()
+        dashboard.close()
+
 
 class InventoryDialogTests(UiCase):
 
