@@ -91,16 +91,16 @@ def confirm_replacements(dialog, jobs):
     titles = ["- %s" % job.label() for job in jobs[:20]]
     count = len(jobs)
     if count == 1:
-        text = ("Die Cloud-Kopie dieses Buchs wird ersetzt. Lesestatus, "
+        text = ("Die tolino-Kopie dieses Buchs wird ersetzt. Lesestatus, "
                 "Lesefortschritt und Sammlungen der alten Kopie gehen "
                 "verloren:\n\n%s" % "\n".join(titles))
     else:
-        text = ("Die Cloud-Kopie dieser %d Bücher wird ersetzt. "
+        text = ("Die tolino-Kopie dieser %d Bücher wird ersetzt. "
                 "Lesestatus, Lesefortschritt und Sammlungen der alten "
                 "Kopien gehen verloren:\n\n%s" % (count, "\n".join(titles)))
     if count > 20:
         text += "\n- … und %d weitere" % (count - 20)
-    return _ask(dialog, "Cloud-Kopie ersetzen?", text)
+    return _ask(dialog, "tolino-Kopie ersetzen?", text)
 
 
 def report_skipped_uploads(dialog, skipped_uploads, nothing_else=False):
@@ -122,18 +122,13 @@ class DashboardParts:
         root.setSpacing(10)
         self.heading = scale_font(QLabel("tolino Cloud Sync"), 1.3, bold=True)
         root.addWidget(self.heading)
-        intro = QLabel(
-            "Melde dich an und vergleiche deine Calibre-Bibliothek mit tolino. "
-            "Ausgewählte Änderungen werden erst nach deiner Bestätigung "
-            "übertragen.")
-        intro.setWordWrap(True)
-        root.addWidget(intro)
-        root.addWidget(divider())
+        root.addSpacing(4)
         self._build_main_actions(root)
         self.settings_dialog = _settings_dialog(self)
         self._build_transfer_settings()
         self._build_account_settings()
         root.addStretch(1)
+        root.addWidget(divider())
         bottom = QHBoxLayout()
         self.version_label = QLabel()
         self.version_label.setToolTip('Vergleicht die installierte Plugin-Version mit dem Stand auf GitHub (main).')
@@ -166,29 +161,28 @@ class DashboardParts:
         root.addWidget(_section_label("Anmeldung"))
         root.addLayout(login_row)
         self.primary = _button(COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP, self.primary_action)
-        self.primary.setMinimumHeight(40)
+        self.primary.setMinimumHeight(42)
         self.primary.setDefault(True)
-        scale_font(self.primary, 1.12, bold=True)
+        scale_font(self.primary, 1.15, bold=True)
+        self.settings_button = _button(
+            'Einstellungen …', 'Dateiformate, Konten und Anmeldung.', self.open_settings)
+        self.settings_button.setAutoDefault(False)
         self.progress_label, self.progress = QLabel("Bereit"), QProgressBar()
         self.progress.setRange(0, 1)
         self.progress.setVisible(False)
         self.progress_label.setVisible(False)
         self.progress_label.setWordWrap(True)
-        root.addSpacing(2)
+        root.addSpacing(4)
         root.addWidget(self.primary)
+        root.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignLeft)
         root.addWidget(self.progress_label)
         root.addWidget(self.progress)
-        root.addWidget(divider())
-        root.addWidget(_section_label("Upload-Formate und Konten"))
-        self.settings_button = _button('Einstellungen …', 'Upload-Formate und Konten.', self.open_settings)
-        self.settings_button.setAutoDefault(False)
-        root.addWidget(self.settings_button, 0, Qt.AlignmentFlag.AlignLeft)
 
     def _build_transfer_settings(self):
         form = self.settings_dialog.transfer_form
         self.formats = QLineEdit()
-        self.formats.setToolTip('EPUB oder PDF, durch Komma getrennt. Es wird das erste vorhandene Format hochgeladen.')
-        form.addRow("Upload-Formate", self.formats)
+        self.formats.setToolTip('EPUB oder PDF, durch Komma getrennt. Hochgeladen wird das erste vorhandene Format.')
+        form.addRow("Dateiformate", self.formats)
         self.column_buttons = {}
         for index, (label, _name, datatype) in enumerate(CUSTOM_COLUMNS):
             button = _button(
@@ -224,7 +218,7 @@ class DashboardParts:
         form.addRow(_section_label("Erweiterte Angaben"))
         for label, widget in (
                 ("Buchhändler", self.partner),
-                ("Geräte-ID", self.hardware),
+                ("Gerätekennung", self.hardware),
                 ("Zugangstoken", self.refresh)):
             form.addRow(label, widget)
         form.addRow(divider())

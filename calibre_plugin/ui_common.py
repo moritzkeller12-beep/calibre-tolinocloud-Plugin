@@ -69,7 +69,7 @@ COMPARE_BUTTON_TEXT = "Calibre mit tolino vergleichen"
 COMPARE_BUTTON_TIP = "Vergleicht deine Calibre-Bibliothek mit tolino."
 # Gemeinsame Beschriftungen: Vergleich, Dialog und Hinweise nennen dieselben Wörter.
 SYNC_BUTTON_TEXT = "Änderungen synchronisieren"
-OPEN_POINTS_TEXT = "Offene Punkte klären"
+OPEN_POINTS_TEXT = "Bücher prüfen"
 
 # Ergebnis-Zustände je Operation. "not_started" ist bewusst ein eigener
 # Zustand: nach einem Fehler oder Abbruch darf der Bericht nicht so tun,

@@ -68,6 +68,13 @@ def mark_unread(dialog):
     dialog.set_column_for_marked_rows("read", False, "sind bereits ungelesen")
 
 
+def visible_texts(widget):
+    """Sichtbare Beschriftungen eines Dialogs für Gruppen- und Texttests."""
+    from PyQt6.QtWidgets import QLabel
+    return [label.text() for label in widget.findChildren(QLabel)
+            if not label.isHidden() and label.text()]
+
+
 class UpdateCheckTests(UiCase):
 
     def test_closing_the_dashboard_stops_the_version_check(self):
@@ -145,6 +152,12 @@ class DashboardLayoutTests(UiCase):
                          dashboard.primary.text())
         self.assertTrue(dashboard.primary.isDefault())
         self.assertTrue(dashboard.primary.font().bold())
+        transfer_form = dashboard.settings_dialog.transfer_form
+        self.assertEqual("Dateiformate", transfer_form.labelForField(
+            dashboard.formats).text())
+        labels = [label.text() for label in dashboard.findChildren(
+            self.ui.dialogs.QLabel)]
+        self.assertNotIn("Upload-Formate und Konten", labels)
         dashboard.close()
 
 
@@ -242,7 +255,7 @@ class ProblemSolverTests(UiCase):
             def deleteLater(self):
                 pass
         with patch.object(self.ui.dialogs, "ProblemDialog", Solver):
-            self.assertEqual("Offene Punkte klären (1)",
+            self.assertEqual("Bücher prüfen (1)",
                              parent.solve_button.text())
             self.assertTrue(parent.solve_button.isEnabled())
             parent.solve_button.click()
@@ -270,7 +283,6 @@ class ProblemSolverTests(UiCase):
                          (local["status"], local["group"]))
         self.assertTrue(local["metadata"])
         self.assertFalse(local["upload"])
-        self.assertEqual(0, parent._selection_counts()["undecided"])
         self.assertEqual(1, parent._selection_counts()["metadata"])
         self.assertEqual(["d1"], [row["tolino_id"] for row in parent.rows])
 
@@ -290,7 +302,6 @@ class ProblemSolverTests(UiCase):
         other = next(row for row in parent.rows if row["book_id"] is None)
         self.assertEqual(("d2", "only_tolino", "tolino_only"),
                          (other["tolino_id"], other["status"], other["group"]))
-        self.assertEqual(0, parent._selection_counts()["undecided"])
 
     def test_ignored_book_on_tolino_is_not_unassigned_or_unclear(self):
         rows = compare_inventory(
@@ -303,7 +314,7 @@ class ProblemSolverTests(UiCase):
         row = parent.rows[0]
         self.assertEqual(("d1", "ignored", True),
                          (row["tolino_id"], row["group"], row["ignored"]))
-        self.assertEqual(0, parent._selection_counts()["undecided"])
+        self.assertEqual(0, self.ui.dialogs.open_point_count(parent.rows))
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         self.assertEqual(0, solver._cards)
 
@@ -318,13 +329,16 @@ class ProblemSolverTests(UiCase):
             {1: meta, 2: new_book}, {UUID: {"tolino_id": "d1"}},
             [changed, lonely], ["EPUB"], read_ids=set())
         parent = self.ui.dialogs.InventoryDialog(rows)
-        self.assertEqual("Offene Punkte klären (3)",
+        self.assertEqual("Bücher prüfen (3)",
                          parent.solve_button.text())
         self.assertTrue(parent.solve_button.isEnabled())
-        self.assertEqual("Vorschläge übernehmen",
+        self.assertEqual("Vorschläge neu anwenden",
                          parent.recommend.text())
-        self.assertEqual("Auswahl aufheben",
+        self.assertEqual("Alle Aktionen zurücksetzen",
                          parent.clear_selection.text())
+        self.assertEqual("Anzeigen:", parent.filter_label.text())
+        self.assertEqual("Technische Details",
+                         parent.technical_toggle.text())
         self.assertEqual("Änderungen synchronisieren (2)",
                          parent.confirm.text())
         changed_row = next(row for row in parent.rows if row["book_id"] == 1)
@@ -334,9 +348,15 @@ class ProblemSolverTests(UiCase):
         self.assertEqual("Der Schwarm (Roman)", changed_row["remote_title"])
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         self.assertEqual(3, solver._cards)
-        self.assertEqual(
-            ["Buchangaben und Buchdateien prüfen", "Nur in tolino"],
-            solver._sections)
+        labels = visible_texts(solver)
+        self.assertIn("Hier ordnest du Bücher zu, prüfst Unterschiede und verwaltest weitere tolino-Kopien.", labels)
+        self.assertIn("Zuordnungen werden sofort gespeichert. Hochladen, Buchangaben ändern und Löschen erfolgen beim Synchronisieren. Downloads starten sofort.", labels)
+        self.assertIn("Unterschiede prüfen", labels)
+        self.assertIn("Weitere Kopien", labels)
+        self.assertIn("Nur in tolino", labels)
+        self.assertIn("Zurück zum Vergleich",
+                      [button.text() for button in solver.findChildren(
+                          self.ui.dialogs.QPushButton)])
         self.assertTrue(changed_row["metadata"])
         self.assertTrue(solver.set_metadata(changed_row, False))
         self.assertFalse(changed_row["metadata"])
@@ -357,7 +377,13 @@ class ProblemSolverTests(UiCase):
         parent = self.ui.dialogs.InventoryDialog(rows)
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         row = next(row for row in parent.rows if row.get("tolino_id") == "d2")
-        self.assertEqual(["Nur in tolino"], solver._sections)
+        labels = visible_texts(solver)
+        self.assertIn("Weitere Kopien", labels)
+        self.assertIn("Nur in tolino", labels)
+        buttons = [button.text() for button in solver.findChildren(
+            self.ui.dialogs.QPushButton)]
+        self.assertIn("Buch herunterladen …", buttons)
+        self.assertIn("Löschung vormerken", buttons)
         parent._cached_client = types.SimpleNamespace(
             download=lambda book_id: b"PK" if book_id == "d2" else b"wrong")
         paths, messages = [], []
@@ -404,17 +430,20 @@ class ProblemSolverTests(UiCase):
         self.assertEqual(3, solver._cards)
         self.assertEqual(solver._cards,
                          self.ui.dialogs.open_point_count(parent.rows))
-        self.assertEqual(["Bücher zuordnen", "Doppelte Kopien in tolino"],
-                         solver._sections)
+        labels = visible_texts(solver)
+        self.assertIn("Zuordnen", labels)
+        self.assertIn("Weitere Kopien", labels)
+        self.assertIn("«Doppelt» · 2 Kopien", labels)
+        self.assertNotIn("Unterschiede prüfen", labels)
 
     def test_button_is_disabled_when_no_points_need_a_decision(self):
         parent = self.ui.dialogs.InventoryDialog(comparison_rows())
-        self.assertEqual("Offene Punkte klären",
+        self.assertEqual("Bücher prüfen",
                          parent.solve_button.text())
         self.assertFalse(parent.solve_button.isEnabled())
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         self.assertEqual(0, solver._cards)
-        self.assertEqual([], solver._sections)
+        self.assertIn("Keine offenen Punkte.", visible_texts(solver))
 
     def test_failed_pairing_changes_nothing(self):
         rows = compare_inventory(
@@ -449,7 +478,6 @@ class ProblemSolverTests(UiCase):
         self.assertEqual(("changed", "action", True, False),
                          (row["status"], row["group"], row["metadata"],
                           row["upload"]))
-        self.assertEqual(0, parent._selection_counts()["undecided"])
 
         rows = compare_inventory(
             {1: book}, {UUID: {"tolino_id": "d1"}}, [cloud], ["EPUB"],
@@ -524,16 +552,17 @@ class ProblemSolverTests(UiCase):
         self.assertEqual(["duplicate_tolino", "duplicate_tolino"],
                          [row["status"] for row in rows])
         parent = self.ui.dialogs.InventoryDialog(rows)
-        self.assertEqual(2, parent._selection_counts()["undecided"])
+        self.assertEqual(2, self.ui.dialogs.open_point_count(parent.rows))
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         first = parent.rows[0]
         self.assertTrue(solver.toggle_delete(first))
         self.assertTrue(first.get("delete_cloud"))
-        self.assertEqual(1, parent._selection_counts()["undecided"])
         self.assertEqual(1, len(parent.selected_cloud_deletions()))
+        buttons = [button.text() for button in solver.findChildren(
+            self.ui.dialogs.QPushButton)]
+        self.assertIn("Löschung aufheben", buttons)
         self.assertTrue(solver.toggle_delete(first))
         self.assertIsNone(first.get("delete_cloud"))
-        self.assertEqual(2, parent._selection_counts()["undecided"])
         self.assertEqual([], parent.selected_cloud_deletions())
 
 
@@ -556,7 +585,7 @@ class CloudDeleteTests(UiCase):
         dialog.group_filter.setCurrentIndex(dialog.group_filter.findData("action"))
         self.assertTrue(dialog.table.isRowHidden(index["d1"]))
         class Menu(RecordingMenu):
-            choose = "Aus der tolino Cloud löschen …"
+            choose = "Löschung vormerken"
             def exec(self, *_): return self.choose
 
         with patch.object(self.ui.dialogs, "QMenu", Menu):
@@ -573,7 +602,7 @@ class CloudDeleteTests(UiCase):
             dialog.group_filter.setCurrentIndex(0)
             index = {row["tolino_id"]: i for i, row in enumerate(dialog.rows)}
             select_rows(dialog.table, [index["d2"]])
-            Menu.choose = "Löschmarkierung aufheben"
+            Menu.choose = "Löschung aufheben"
             dialog.choose_row_action()
             self.assertIsNone(dialog.rows[index["d2"]].get("delete_cloud"))
 
@@ -592,7 +621,7 @@ class CloudDeleteTests(UiCase):
         empty.delete_marked_from_cloud()
         empty.clear_cloud_delete_for_marked_rows()
         self.assertEqual([], rebuilt)
-        self.assertEqual("Aktionen für markierte Bücher",
+        self.assertEqual("Aktionen für ausgewählte Bücher",
                          self.ui.dialogs.QMessageBox.calls[-1][2])
 
         dialog.table.selectRow(index["d1"])
@@ -607,6 +636,72 @@ class CloudDeleteTests(UiCase):
         self.assertEqual(1, len(dialog_calls))
         opened.assert_called_once_with("/tmp/from-dialog.epub", "wb")
         opened().write.assert_called_once_with(b"PK")
+
+
+class DownloadBusyTests(UiCase):
+
+    def test_no_second_file_dialog_while_a_download_is_running(self):
+        from PyQt6.QtWidgets import QPushButton
+
+        dialog = self.ui.dialogs.InventoryDialog(
+            comparison_rows(read_ids=set()))
+        select_rows(dialog.table, [0])
+        dialog._call_thread = object()
+        calls = []
+        with patch.object(self.ui.dialogs, "QFileDialog",
+                          types.SimpleNamespace(getSaveFileName=lambda *args:
+                              calls.append(args) or ("/tmp/nie.epub", ""))):
+            dialog.download_selected()
+        self.assertEqual([], calls)
+        self.assertIsNotNone(dialog._call_thread)
+
+        dialog._set_action_busy(True, "Buchdatei wird geladen …")
+        self.assertFalse(dialog.table.isEnabled())
+        self.assertFalse(dialog.row_actions.isEnabled())
+        self.assertFalse(dialog.confirm.isEnabled())
+        dialog._set_action_busy(False)
+        self.assertTrue(dialog.table.isEnabled())
+        self.assertTrue(dialog.row_actions.isEnabled())
+
+        rows = compare_inventory(
+            {}, {}, [{"tolino_id": "d2", "title": "Nur in tolino",
+                      "authors": "B", "isbn": ""}], ["EPUB"],
+            read_ids=set())
+        parent = self.ui.dialogs.InventoryDialog(rows)
+        solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
+        row = next(row for row in parent.rows if row.get("tolino_id") == "d2")
+        buttons = [button for button in solver.findChildren(QPushButton)
+                   if button.text() == "Buch herunterladen …"]
+        self.assertEqual(1, len(buttons))
+        self.assertTrue(buttons[0].isEnabled())
+        solver._call_thread = object()
+        with patch.object(self.ui.dialogs, "QFileDialog",
+                          types.SimpleNamespace(getSaveFileName=lambda *args:
+                              calls.append(args) or ("/tmp/nie.epub", ""))):
+            self.assertFalse(solver.download_copy(row))
+        self.assertEqual([], calls)
+        solver._set_download_busy(True, "Buchdatei wird geladen …")
+        self.assertFalse(buttons[0].isEnabled())
+        solver._set_download_busy(False)
+        self.assertTrue(buttons[0].isEnabled())
+
+    def test_summary_counts_and_open_points_share_classification(self):
+        book = {"uuid": UUID, "title": "Der Schwarm",
+                "authors": "Andere Autorin", "isbn": "9780306406157",
+                "formats": ["EPUB"]}
+        rows = compare_inventory(
+            {1: book}, {UUID: {"tolino_id": "d1"}},
+            [{"tolino_id": "d1", "title": "Der Schwarm",
+              "authors": "Frank Schätzing", "isbn": "9780306406157"}],
+            ["EPUB"], read_ids=set())
+        dialog = self.ui.dialogs.InventoryDialog(rows)
+        counts, cases = self.ui.dialogs._classify_rows(
+            dialog.rows, include_counts=True)
+        self.assertEqual(counts, dialog._selection_counts())
+        self.assertNotIn("undecided", counts)
+        self.assertEqual(self.ui.dialogs.open_point_count(dialog.rows),
+                         self.ui.dialogs._open_case_count(cases))
+        self.assertEqual(1, self.ui.dialogs.open_point_count(dialog.rows))
 
 
 class DownloadTargetTests(UiCase):

@@ -363,7 +363,7 @@ class SyncDashboard(DashboardParts, QDialog):
         login_button = self.login_button
         if login_button is not None:
             login_button.setText(
-                "Anmeldung prüfen" if logged_in else LOGIN_BUTTON_TEXT)
+                "Verbindung prüfen" if logged_in else LOGIN_BUTTON_TEXT)
             login_button.setToolTip(
                 'Prüft die gespeicherte Anmeldung. Öffnet den Browser nur bei Bedarf.'
                 if logged_in else LOGIN_BUTTON_TIP)
@@ -805,7 +805,7 @@ class SyncDashboard(DashboardParts, QDialog):
         total = counts.steps
         replacements = [job for job in jobs if job.old_id]
         if replacements and not confirm_replacements(self, replacements):
-            self.status.setText('Abgebrochen. Die Cloud-Kopie bleibt unverändert.')
+            self.status.setText('Abgebrochen. Die tolino-Kopie bleibt unverändert.')
             return
         if not total and not skipped_uploads:
             # Calibre zeigt info_dialog nur mit show=True an.

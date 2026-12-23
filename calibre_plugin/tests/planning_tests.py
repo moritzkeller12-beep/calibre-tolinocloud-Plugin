@@ -113,7 +113,7 @@ class ComparisonTests(unittest.TestCase):
         row = rows[0]
         self.assertEqual(("identical", "unchanged", "conflict_ignored"),
                          (row["status"], row["group"], row["match_reason"]))
-        self.assertIn("Konflikt ignoriert", row["explanation"])
+        self.assertIn("Unterschied ignoriert", row["explanation"])
         self.assertEqual("d1", state[UUID]["tolino_id"])
 
         # Eine andere Cloud-Kopie beginnt wieder als offener Konflikt.
