@@ -43,12 +43,12 @@ class RealDialogThreadTests(unittest.TestCase):
 
             dialog = env.dialogs.InventoryDialog(comparison_rows(read_ids=set()))
             dialog.table.selectRow(0)
-            dialog._cached_client = FailingClient()
+            dialog.downloads.client = FailingClient()
             dialog.download_selected()
-            wait_for(1, dialog._call_thread)
+            wait_for(1, dialog.downloads.thread)
             self.assertEqual(1, len(files))
-            self.assertIsNone(dialog._call_thread)
-            self.assertIsNone(dialog._cached_client)
+            self.assertIsNone(dialog.downloads.thread)
+            self.assertIsNone(dialog.downloads.client)
             self.assertTrue(dialog.table.isEnabled())
 
             rows = compare_inventory(
@@ -62,14 +62,14 @@ class RealDialogThreadTests(unittest.TestCase):
             button = next(button for button in solver.findChildren(
                 env.QtWidgets.QPushButton)
                 if button.text() == "Buch herunterladen …")
-            solver._cached_client = FailingClient()
-            parent._cached_client = object()
+            solver.downloads.client = FailingClient()
+            parent.downloads.client = object()
             self.assertTrue(solver.download_copy(row))
-            wait_for(2, solver._call_thread)
+            wait_for(2, solver.downloads.thread)
             self.assertEqual(2, len(files))
-            self.assertIsNone(solver._call_thread)
-            self.assertIsNone(solver._cached_client)
-            self.assertIsNone(parent._cached_client)
+            self.assertIsNone(solver.downloads.thread)
+            self.assertIsNone(solver.downloads.client)
+            self.assertIsNone(parent.downloads.client)
             self.assertTrue(button.isEnabled())
             self.assertEqual(2, len(errors))
 
@@ -90,20 +90,20 @@ class RealDialogThreadTests(unittest.TestCase):
             env.downloads.info_dialog = lambda *args, **kwargs: infos.append(args)
             dialog = env.dialogs.InventoryDialog(comparison_rows(read_ids=set()))
             dialog.table.selectRow(0)
-            dialog._cached_client = WorkingClient()
+            dialog.downloads.client = WorkingClient()
             dialog.download_selected()
             deadline = time.monotonic() + 3
             while time.monotonic() < deadline:
                 env.app.processEvents()
                 if not infos and os.path.exists(target):
-                    thread = dialog._call_thread
+                    thread = dialog.downloads.thread
                     if thread is None or not thread.isRunning():
                         break
                 time.sleep(0.01)
             env.app.processEvents()
             self.assertEqual(1, len(infos))
-            self.assertIsNone(dialog._call_thread)
-            self.assertIsNotNone(dialog._cached_client)
+            self.assertIsNone(dialog.downloads.thread)
+            self.assertIsNotNone(dialog.downloads.client)
             self.assertTrue(dialog.table.isEnabled())
             with open(target, "rb") as handle:
                 self.assertEqual(b"PK\x03\x04epub-success", handle.read())
@@ -596,7 +596,7 @@ class ProblemSolverTests(UiCase):
             self.ui.dialogs.QPushButton)]
         self.assertIn("Buch herunterladen …", buttons)
         self.assertIn("Löschung vormerken", buttons)
-        parent._cached_client = types.SimpleNamespace(
+        parent.downloads.client = types.SimpleNamespace(
             download=lambda book_id: b"PK" if book_id == "d2" else b"wrong")
         paths, messages = [], []
         with patch.multiple(self.ui.downloads,
@@ -891,7 +891,7 @@ class CloudDeleteTests(UiCase):
                 start_call=lambda _dialog, call, done, _failed: done(call()),
                 info_dialog=lambda *_args, **_kwargs: None), \
              patch("builtins.open", mock_open()) as opened:
-            dialog._cached_client = types.SimpleNamespace(download=lambda book_id: b"PK" if book_id == "d1" else b"wrong")
+            dialog.downloads.client = types.SimpleNamespace(download=lambda book_id: b"PK" if book_id == "d1" else b"wrong")
             dialog.download_selected()
         self.assertEqual(1, len(dialog_calls))
         opened.assert_called_once_with("/tmp/from-dialog.epub", "wb")
@@ -906,20 +906,20 @@ class DownloadBusyTests(UiCase):
         dialog = self.ui.dialogs.InventoryDialog(
             comparison_rows(read_ids=set()))
         select_rows(dialog.table, [0])
-        dialog._call_thread = object()
+        dialog.downloads._call_thread = object()
         calls = []
         with patch.object(self.ui.downloads, "QFileDialog",
                           types.SimpleNamespace(getSaveFileName=lambda *args:
                               calls.append(args) or ("/tmp/nie.epub", ""))):
             dialog.download_selected()
         self.assertEqual([], calls)
-        self.assertIsNotNone(dialog._call_thread)
+        self.assertIsNotNone(dialog.downloads.thread)
 
-        dialog._set_action_busy(True, "Buchdatei wird geladen …")
+        dialog.downloads._set_busy(True, "Buchdatei wird geladen …")
         self.assertFalse(dialog.table.isEnabled())
         self.assertFalse(dialog.row_actions.isEnabled())
         self.assertFalse(dialog.confirm.isEnabled())
-        dialog._set_action_busy(False)
+        dialog.downloads._set_busy(False)
         self.assertTrue(dialog.table.isEnabled())
         self.assertTrue(dialog.row_actions.isEnabled())
 
@@ -934,15 +934,15 @@ class DownloadBusyTests(UiCase):
                    if button.text() == "Buch herunterladen …"]
         self.assertEqual(1, len(buttons))
         self.assertTrue(buttons[0].isEnabled())
-        solver._call_thread = object()
+        solver.downloads._call_thread = object()
         with patch.object(self.ui.downloads, "QFileDialog",
                           types.SimpleNamespace(getSaveFileName=lambda *args:
                               calls.append(args) or ("/tmp/nie.epub", ""))):
             self.assertFalse(solver.download_copy(row))
         self.assertEqual([], calls)
-        solver._set_download_busy(True, "Buchdatei wird geladen …")
+        solver.downloads._set_busy(True, "Buchdatei wird geladen …")
         self.assertFalse(buttons[0].isEnabled())
-        solver._set_download_busy(False)
+        solver.downloads._set_busy(False)
         self.assertTrue(buttons[0].isEnabled())
 
     def test_real_start_call_failure_restores_actions(self):
@@ -970,21 +970,21 @@ class DownloadBusyTests(UiCase):
                               files.append(args) or ("/tmp/async.epub", ""))), \
              patch.object(self.ui.downloads, "error_dialog",
                           lambda *args, **kwargs: errors.append(args)):
-            dialog._cached_client = FailingClient()
+            dialog.downloads.client = FailingClient()
             dialog.download_selected()
             self.assertEqual(1, len(files))
-            self.assertIsNone(dialog._call_thread)
-            self.assertIsNone(dialog._cached_client)
+            self.assertIsNone(dialog.downloads.thread)
+            self.assertIsNone(dialog.downloads.client)
             self.assertTrue(dialog.table.isEnabled())
             self.assertEqual(1, len(errors))
 
-            solver._cached_client = FailingClient()
-            parent._cached_client = object()
+            solver.downloads.client = FailingClient()
+            parent.downloads.client = object()
             self.assertTrue(solver.download_copy(row))
             self.assertEqual(2, len(files))
-            self.assertIsNone(solver._call_thread)
-            self.assertIsNone(solver._cached_client)
-            self.assertIsNone(parent._cached_client)
+            self.assertIsNone(solver.downloads.thread)
+            self.assertIsNone(solver.downloads.client)
+            self.assertIsNone(parent.downloads.client)
             self.assertTrue(button.isEnabled())
             self.assertEqual(2, len(errors))
 
@@ -1018,7 +1018,7 @@ class DownloadTargetTests(UiCase):
     def download(self, answers):
         dialog = self.ui.dialogs.InventoryDialog(
             comparison_rows(read_ids=set()))
-        dialog._cached_client = types.SimpleNamespace(
+        dialog.downloads.client = types.SimpleNamespace(
             download=lambda book_id: b"%PDF-1.7" if book_id == "d1" else b"")
         select_rows(dialog.table, [0])
         calls, messages = [], []

@@ -1,4 +1,4 @@
-"""Gemeinsamer Download-Weg für Vergleichsfenster und «Bücher prüfen»."""
+"""Gemeinsamer Download-Lebenszyklus für Vergleichsfenster und «Bücher prüfen»."""
 import re
 
 from qt.core import QFileDialog, QMessageBox
@@ -7,51 +7,76 @@ from .tolino import log_warning, report_error, sanitize_error
 from .ui_common import gui_guard, start_call
 
 
-class DownloadMixin:
-    """Gemeinsamer Download-Lebenszyklus für Dialoge mit tolino-Kopie."""
+class DownloadSession:
+    """Besitzt Client-Cache, Thread, Pfad, Buttons und Busy-Zustand eines Dialogs."""
 
-    def _init_downloads(self, client_factory=None):
+    def __init__(self, owner, client_factory=None, on_busy=None):
+        self.owner = owner
         self.client_factory = client_factory
-        self._cached_client = None
+        self.client = None
         self._call_thread = None
-        self._download_path = ""
-        self._download_buttons = []
+        self._call_worker = None
+        self.path = ""
+        self.buttons = []
+        self.busy = False
+        self._on_busy = on_busy
 
-    def _cloud_client(self):
-        if self._cached_client is None:
-            factory = (self.client_factory
-                       or getattr(self.parent(), "_cloud_client", None))
-            if factory is None:
-                raise RuntimeError("Keine Anmeldung verfügbar.")
-            self._cached_client = factory()
-        return self._cached_client
+    @property
+    def thread(self):
+        return self._call_thread
 
-    def _start_download(self, row, set_busy):
-        return start_copy_download(self, row, self._cloud_client,
-                                   self._download_finished,
-                                   self._download_failed, set_busy)
+    def cloud_client(self):
+        """Eigene Anmeldung oder die des Elternfensters -- ohne zweiten Cache."""
+        if self.client is not None:
+            return self.client
+        if self.client_factory is not None:
+            self.client = self.client_factory()
+            return self.client
+        parent_session = getattr(self.owner.parent(), "downloads", None)
+        if parent_session is not None and parent_session is not self:
+            return parent_session.cloud_client()
+        raise RuntimeError("Keine Anmeldung verfügbar.")
 
-    def _update_download_buttons(self, busy):
-        for button, enabled in self._download_buttons:
+    def start(self, row):
+        return start_copy_download(self, row)
+
+    def _set_busy(self, busy, text=""):
+        self.busy = bool(busy)
+        if not busy:
+            self._call_thread = None
+        for button, enabled in self.buttons:
             try:
-                button.setEnabled(enabled and not busy)
+                button.setEnabled(bool(enabled) and not self.busy)
             except RuntimeError:
                 pass
+        if self._on_busy is not None:
+            self._on_busy(self.busy, text)
 
-    @gui_guard
-    def _download_finished(self, result):
-        self._set_download_busy(False)
-        write_download(self, self._download_path, result)
+    def _guarded(self, callback, *args):
+        @gui_guard
+        def invoke(*_args):
+            return callback(*args)
+        return invoke(self.owner)
 
-    @gui_guard
-    def _download_failed(self, exc):
-        self._set_download_busy(False)
-        self._cached_client = None
-        parent = self.parent()
-        if parent is not None and hasattr(parent, "_cached_client"):
-            parent._cached_client = None
+    def _finished(self, result):
+        self._guarded(self._write_result, result)
+
+    def _failed(self, exc):
+        self._guarded(self._report_failure, exc)
+
+    def _write_result(self, result):
+        self._set_busy(False)
+        write_download(self.owner, self.path, result)
+
+    def _report_failure(self, exc):
+        self._set_busy(False)
+        self.client = None
+        parent = self.owner.parent()
+        parent_session = getattr(parent, "downloads", None)
+        if parent_session is not None and parent_session is not self:
+            parent_session.client = None
         error_dialog(
-            self, "Download fehlgeschlagen",
+            self.owner, "Download fehlgeschlagen",
             "Der Download ist fehlgeschlagen. Details stehen im Calibre-Log."
             "\n\n" + report_error(exc, "Download"), show=True)
 
@@ -62,24 +87,25 @@ def download_name(row):
     return title + ".epub"
 
 
-def start_copy_download(owner, row, get_client, on_done, on_failed, set_busy):
+def start_copy_download(session, row):
     """Download starten; ein laufender Download wird nicht ein zweites Mal gestartet."""
-    if getattr(owner, "_call_thread", None) is not None:
+    if session.thread is not None:
         return False
     tolino_id = str(row.get("tolino_id") or "").strip()
     if not tolino_id:
-        QMessageBox.information(owner, "Buch nicht in tolino vorhanden",
+        QMessageBox.information(session.owner, "Buch nicht in tolino vorhanden",
               "Dieses Buch kann nicht aus tolino heruntergeladen werden, "
               "weil es im ausgewählten Konto nicht vorhanden ist.")
         return False
     path, _ = QFileDialog.getSaveFileName(
-        owner, 'Buch herunterladen', download_name(row),
+        session.owner, 'Buch herunterladen', download_name(row),
         'EPUB (*.epub);;PDF (*.pdf)')
     if not path: return False
-    if getattr(owner, "_call_thread", None) is not None: return False
-    owner._download_path = path
-    set_busy(True, "Buchdatei wird aus tolino geladen …")
-    start_call(owner, lambda: get_client().download(tolino_id), on_done, on_failed)
+    if session.thread is not None: return False
+    session.path = path
+    session._set_busy(True, "Buchdatei wird aus tolino geladen …")
+    start_call(session, lambda: session.cloud_client().download(tolino_id),
+               session._finished, session._failed)
     return True
 
 

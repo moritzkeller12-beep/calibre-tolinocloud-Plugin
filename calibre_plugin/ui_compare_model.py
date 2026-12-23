@@ -62,17 +62,20 @@ _IS_DELETED = lambda row: bool(row.get("delete_cloud"))
 _CAN_DELETE = lambda row: not _IS_DELETED(row) and row_capabilities(row)["delete"]
 _DELETE_CLOUD = "delete_marked_from_cloud"
 _CLEAR_CLOUD = "clear_cloud_delete_for_marked_rows"
-_CloudDelete = namedtuple("_CloudDelete", "label title empty predicate action")
+_CloudDelete = namedtuple("_CloudDelete", "label tip title empty predicate action")
 _CLOUD_DELETE_SPECS = {
     _DELETE_CLOUD: _CloudDelete(
-        "Löschung vormerken", "Nichts zu löschen",
+        "Löschung vormerken",
+        "Merkt diese tolino-Kopie zum Löschen vor. Gelöscht wird erst mit «Änderungen synchronisieren».",
+        "Nichts zu löschen",
         ("Es wurde nichts geändert: Das ausgewählte Buch liegt nicht in tolino "
          "oder ist bereits zum Löschen vorgemerkt.",
          "Es wurde nichts geändert: Die ausgewählten Bücher liegen nicht in "
          "tolino oder sind bereits zum Löschen vorgemerkt."),
         _CAN_DELETE, lambda row: row.update(delete_cloud=True, upload=False, metadata=False)),
     _CLEAR_CLOUD: _CloudDelete(
-        "Löschung aufheben", "Löschung aufheben",
+        "Löschung aufheben", "Hebt die Löschvormerkung wieder auf.",
+        "Löschung aufheben",
         ("Es wurde nichts geändert: Das ausgewählte Buch ist nicht zum "
          "Löschen vorgemerkt.",
          "Es wurde nichts geändert: Die ausgewählten Bücher sind nicht zum "
@@ -93,6 +96,8 @@ class _ActionSpec(NamedTuple):
     empty: tuple
     # (Beschriftung auswählen, Beschriftung abwählen) für das Zeilenmenü.
     menu_labels: tuple
+    # Tooltips je Auswahlzustand: select, deselect, disabled, new, replace.
+    tips: dict
 
 
 # EINE Quelle fuer Spalten, Auswahlschluessel und Rueckmeldungstexte.
@@ -109,7 +114,12 @@ _ACTION_SPECS = (
                   "abgewählt oder hat keine Datei.",
                   "Es wurde nichts geändert: Die ausgewählten Bücher sind schon "
                   "abgewählt oder haben keine Datei.")),
-                ("Hochladen auswählen", "Hochladen abwählen")),
+                ("Hochladen auswählen", "Hochladen abwählen"),
+                {"select": "Lädt die Calibre-Datei beim Synchronisieren in tolino hoch.",
+                 "deselect": "Hebt die Auswahl für das Hochladen auf.",
+                 "disabled": "Kein passendes Dateiformat vorhanden.",
+                 "new": "Lädt die Calibre-Datei beim Synchronisieren als neue tolino-Kopie hoch.",
+                 "replace": "Lädt die Calibre-Datei beim Synchronisieren hoch und ersetzt die tolino-Kopie."}),
     _ActionSpec("metadata", "Buchangaben",
                 "Titel, Autor und ISBN ohne Hochladen aktualisieren.",
                 _metadata_first,
@@ -123,7 +133,10 @@ _ACTION_SPECS = (
                   "Buchangaben abgewählt oder liegt nicht in tolino.",
                   "Es wurde nichts geändert: Die ausgewählten Bücher sind schon "
                   "für Buchangaben abgewählt oder liegen nicht in tolino.")),
-                ("Buchangaben auswählen", "Buchangaben abwählen")),
+                ("Buchangaben auswählen", "Buchangaben abwählen"),
+                {"select": "Übernimmt Titel, Autor und ISBN beim Synchronisieren aus Calibre in die tolino-Kopie.",
+                 "deselect": "Hebt die Auswahl für die Buchangaben auf.",
+                 "disabled": "Kein passendes Dateiformat vorhanden."}),
     _ActionSpec("read", "Lesestatus", _READ_COLUMN_TOOLTIP, _read_first,
                 ("Lesestatus für %d von %d ausgewählten Büchern auf gelesen gesetzt%s.",
                  "Lesestatus für %d von %d ausgewählten Büchern auf ungelesen gesetzt%s."),
@@ -135,7 +148,8 @@ _ACTION_SPECS = (
                   "ungelesen oder liegt nicht in tolino.",
                   "Es wurde nichts geändert: Die ausgewählten Bücher sind bereits "
                   "ungelesen oder liegen nicht in tolino.")),
-                ("Als gelesen markieren", "Als ungelesen markieren")),
+                ("Als gelesen markieren", "Als ungelesen markieren"),
+                {}),
 )
 
 
@@ -307,6 +321,21 @@ def open_point_count(rows):
 DOWNLOAD_LABEL = "Buch herunterladen …"
 PAIR_LABEL = "Buch zuordnen"
 IGNORE_LABEL = "Unterschied ignorieren"
+PAIR_TIP = ("Ordnet dieses Calibre-Buch der gewählten tolino-Kopie zu. "
+            "Die Zuordnung wird sofort gespeichert.")
+IGNORE_TIP = ("Lässt Calibre-Buch und tolino-Kopie unverändert. Der Unterschied "
+              "wird nicht erneut gemeldet und nichts übertragen.")
+DOWNLOAD_TIP = "Speichert diese tolino-Kopie sofort als Datei. Der Speicherort wird abgefragt."
+COPY_ACTIONS_HINT = (DOWNLOAD_LABEL + " speichert die Kopie sofort. Löschung vormerken "
+                     "wirkt erst mit «Änderungen synchronisieren».")
+DISABLED_TIPS = {
+    "upload_no_book": "Nur in tolino – es gibt keine Calibre-Datei zum Hochladen.",
+    "metadata_no_cloud": "Nur in Calibre – es gibt in tolino nichts zu aktualisieren.",
+    "metadata_no_book": "Kein Calibre-Buch – nichts zu aktualisieren.",
+    "read_unknown": "Lesestatus unbekannt – nicht geladen.",
+    "read_no_cloud": "Geht erst, wenn das Buch in tolino liegt.",
+    "upload_duplicate": "Kann ein Duplikat erzeugen.",
+}
 _ACTION_BY_KEY = {spec.key: spec for spec in _ACTION_SPECS}
 
 
@@ -315,10 +344,20 @@ def action_label(key, selected=False):
     return _ACTION_BY_KEY[key].menu_labels[1 if selected else 0]
 
 
+def action_tip(key, state="select"):
+    """Tooltip einer Aktion aus ihrem Deskriptor."""
+    return _ACTION_BY_KEY[key].tips[state]
+
+
 def delete_label(marked):
     """Beschriftung der Löschvormerkung passend zum aktuellen Zustand."""
     spec = _CLOUD_DELETE_SPECS[_CLEAR_CLOUD if marked else _DELETE_CLOUD]
     return spec.label
+
+
+def delete_tip(marked):
+    """Tooltip der Löschvormerkung passend zum aktuellen Zustand."""
+    return _CLOUD_DELETE_SPECS[_CLEAR_CLOUD if marked else _DELETE_CLOUD].tip
 
 
 def _row_title(row):

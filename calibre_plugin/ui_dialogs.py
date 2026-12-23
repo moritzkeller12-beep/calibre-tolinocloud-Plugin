@@ -1,24 +1,27 @@
-"""Vergleichsfenster für den tolino-Bibliotheksabgleich."""
-from qt.core import (QCheckBox, QComboBox, QDialog, QMenu, QMessageBox,
-                     QPushButton, QHBoxLayout, QLabel, QVBoxLayout, Qt)
+"""Vergleichsfenster und Dialog «Bücher prüfen»."""
+from qt.core import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel,
+                     QMenu, QMessageBox, QPushButton, QScrollArea, QVBoxLayout,
+                     QWidget, Qt)
+from .identifiers import valid_book_uuid
 from .ui_common import (OPEN_POINTS_TEXT, SYNC_BUTTON_TEXT, _set_enabled,
                         scale_font)
 from .planning import plural
 from .comparison import comparison_sort_key
 from .library import TOLINO_IGNORE_COLUMN
-from .ui_downloads import DownloadMixin
-from .ui_inventory_table import InventoryTableMixin
-from .ui_problem_dialog import ProblemDialog
+from .ui_downloads import DownloadSession
+from .ui_dialog_controllers import InventoryTableMixin, ProblemCardsMixin
 from .ui_compare_model import (
     ACTION_TEXT as _ACTION_TEXT, ROW_ACTIONS as _ROW_ACTIONS,
     _ACTION_SPECS, _CLEAR_CLOUD, _CLOUD_DELETE_SPECS, _Column,
     _DELETE_CLOUD, _IS_DELETED, _READ_COLUMN_TOOLTIP, _by_authors,
     _by_calibre, _by_cloud, _by_hint, _by_isbn, _by_progress, _by_title,
     _by_tolino_id, _by_uuid, _open_case_count, _scan_rows,
-    row_capabilities)
+    apply_metadata_row, apply_upload_row, delete_label, fallback_upload_row,
+    ignore_row, pair_row, release_candidates, row_capabilities,
+    set_metadata_row, set_upload_row, toggle_delete_row)
 
 
-class InventoryDialog(DownloadMixin, InventoryTableMixin, QDialog):
+class InventoryDialog(InventoryTableMixin, QDialog):
     """Bestandsvergleich: pro Buch drei Aktionen zum Auswählen.
 
     Links stehen **Hochladen** (Datei), **Buchangaben** (Titel, Autor und ISBN)
@@ -66,7 +69,7 @@ class InventoryDialog(DownloadMixin, InventoryTableMixin, QDialog):
     )
 
     IGNORED_TOOLTIP = 'In Calibre ignoriert (%s) – wird nicht abgeglichen.' % TOLINO_IGNORE_COLUMN
-    DELETE_TOOLTIP = 'Zum Löschen vorgemerkt – zuerst «Löschung aufheben».'
+    DELETE_TOOLTIP = 'Zum Löschen vorgemerkt – zuerst «%s».' % delete_label(True)
     TITLE_TEXT = "Calibre mit tolino vergleichen"
     INTRO_TIP = ("Wähle pro Buch: Hochladen (Buchdatei), Buchangaben "
                  "(Titel, Autor, ISBN) oder Lesestatus. Unklare Fälle "
@@ -101,7 +104,7 @@ class InventoryDialog(DownloadMixin, InventoryTableMixin, QDialog):
         self.on_ignore = on_ignore
         # Eine Anmeldung fuer das ganze Fenster: jede Aktion loggte sonst neu
         # ein und rotierte dabei den Refresh-Token.
-        self._init_downloads(client_factory)
+        self.downloads = DownloadSession(self, client_factory, self._download_ui_busy)
         self._technical_visible = False
         self.options = dict(options or {})
         self._syncing_checks = False
@@ -376,10 +379,7 @@ class InventoryDialog(DownloadMixin, InventoryTableMixin, QDialog):
                                  if total else SYNC_BUTTON_TEXT)
             self.confirm.setEnabled(total > 0 or self.automatic_actions_enabled())
 
-    # --- Cloud actions on the currently selected table row ---------------
-
-    def _set_action_busy(self, busy, text=""):
-        if not busy: self._call_thread = None
+    def _download_ui_busy(self, busy, text=""):
         _set_enabled(self, ("table", "confirm", "row_actions", "solve_button",
                             "recommend", "clear_selection"), not busy)
         if busy:
@@ -387,12 +387,10 @@ class InventoryDialog(DownloadMixin, InventoryTableMixin, QDialog):
         else:
             self._update_summary()
 
-    _set_download_busy = _set_action_busy
-
     def download_selected(self):
         row = self._selected_row()
-        if row is None: return
-        self._start_download(row, self._set_action_busy)
+        if row is not None:
+            return self.downloads.start(row)
 
     def delete_marked_from_cloud(self):
         """Ausgewählte tolino-Kopien für die Löschung vormerken.
@@ -417,3 +415,155 @@ class InventoryDialog(DownloadMixin, InventoryTableMixin, QDialog):
                 spec.action(row)
             self._rebuild_table(self.rows)
             self._reselect(marked)
+
+
+class ProblemDialog(ProblemCardsMixin, QDialog):
+    """Dialog «Bücher prüfen»: Entscheidungen zum Vergleich.
+
+    Zuordnungen werden sofort gespeichert; Hochladen, Buchangaben und
+    Löschungen starten erst mit «Änderungen synchronisieren». Downloads
+    starten sofort.
+    """
+
+    def __init__(self, rows, on_pair=None, parent=None, client_factory=None,
+                 on_ignore=None):
+        QDialog.__init__(self, parent)
+        self.setWindowTitle(OPEN_POINTS_TEXT)
+        self.setMinimumSize(680, 480)
+        self.resize(820, 600)
+        self.rows = rows
+        self.on_pair = on_pair
+        self.on_ignore = on_ignore
+        self.downloads = DownloadSession(self, client_factory, self._download_ui_busy)
+        self._cards = 0
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setSpacing(8)
+        self._text(layout,
+            "Hier ordnest du Bücher zu, prüfst Unterschiede und verwaltest "
+            "weitere tolino-Kopien.")
+        self._text(layout,
+            "Zuordnungen werden sofort gespeichert. Hochladen, Buchangaben "
+            "ändern und Löschen erfolgen beim Synchronisieren. Downloads "
+            "starten sofort.")
+        self.feedback = QLabel()
+        self.feedback.setWordWrap(True)
+        layout.addWidget(self.feedback)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        container = QWidget()
+        self.body_layout = QVBoxLayout(container)
+        self.body_layout.setSpacing(10)
+        scroll.setWidget(container)
+        layout.addWidget(scroll, 1)
+        buttons = QHBoxLayout()
+        done = QPushButton("Zurück zum Vergleich")
+        done.setAutoDefault(False)
+        done.setToolTip(
+            "Schliesst dieses Fenster. Gespeicherte Zuordnungen bleiben "
+            "erhalten; die Auswahl im Vergleichsfenster bleibt bestehen.")
+        done.clicked.connect(self.accept)
+        buttons.addStretch(1)
+        buttons.addWidget(done)
+        layout.addLayout(buttons)
+        self._populate()
+
+    def _save_pair(self, row, tolino_id):
+        key = valid_book_uuid(row.get("uuid"))
+        if not key or not tolino_id: return False
+        if self.on_pair is None: return True
+        if self.on_pair(key, row.get("book_id"), tolino_id): return True
+        QMessageBox.warning(
+            self, "Nicht gespeichert",
+            "Die Zuordnung konnte nicht gespeichert werden. Bitte erneut "
+            "versuchen. Es wurde nichts geändert.")
+        return False
+
+    def _ensure_pair(self, row):
+        return self._save_pair(row, str(row.get("tolino_id") or "").strip())
+
+    def _save_ignore(self, row, tolino_id):
+        key = valid_book_uuid(row.get("uuid"))
+        if not key or not tolino_id: return False
+        if self.on_ignore is None: return True
+        if self.on_ignore(key, row.get("book_id"), tolino_id): return True
+        QMessageBox.warning(
+            self, "Nicht gespeichert",
+            "Der Unterschied konnte nicht gespeichert werden. Bitte erneut "
+            "versuchen. Es wurde nichts geändert.")
+        return False
+
+    def ignore_conflict(self, row):
+        """Unterschied dauerhaft ignorieren; tolino-Kopie bleibt unverändert."""
+        tolino_id = str(row.get("tolino_id") or "").strip()
+        if row.get("book_id") is None or not tolino_id or _IS_DELETED(row):
+            return False
+        if not self._save_ignore(row, tolino_id):
+            return False
+        return self._show_feedback(ignore_row(row))
+
+    def pair(self, row, tolino_id):
+        """Calibre-Buch und tolino-Kopie dauerhaft verbinden."""
+        tolino_id = str(tolino_id or "").strip()
+        candidates = self._candidate_rows(row)
+        candidate = next((item for item in candidates
+                          if str(item.get("tolino_id") or "") == tolino_id), None)
+        if candidate is None or not self._save_pair(row, tolino_id):
+            return False
+        candidate_ids = pair_row(row, candidate, tolino_id)
+        if candidate in self.rows:
+            self.rows.remove(candidate)
+        release_candidates(self._remote_by_id, self._candidate_owners,
+                           candidate_ids, tolino_id, row)
+        self.feedback.setText(
+            "«%s» wurde der tolino-Kopie «%s» zugeordnet." %
+            (row.get("title") or "Ohne Titel", self._copy_label(candidate)))
+        self._populate()
+        return True
+
+    def _show_feedback(self, feedback):
+        self.feedback.setText(feedback)
+        self._populate()
+        return True
+
+    def _action_ready(self, row, kind, ensure_pair=True):
+        if not row_capabilities(row)[kind] or _IS_DELETED(row):
+            return False
+        return self._ensure_pair(row) if ensure_pair else True
+
+    def apply_metadata(self, row):
+        """Unterschied: Buchangaben aus Calibre in die tolino-Kopie übernehmen."""
+        if not self._action_ready(row, "metadata"): return False
+        return self._show_feedback(apply_metadata_row(row))
+
+    def apply_upload(self, row):
+        """Ersetzen: Calibre-Datei hochladen und die tolino-Kopie ersetzen."""
+        if not self._action_ready(row, "upload"): return False
+        return self._show_feedback(apply_upload_row(row))
+
+    def set_upload(self, row, enabled):
+        """Hochladen-Auswahl einer Meldung umschalten."""
+        feedback = set_upload_row(row, enabled)
+        return False if feedback is None else self._show_feedback(feedback)
+
+    def set_metadata(self, row, enabled):
+        """Buchangaben-Auswahl einer Meldung umschalten."""
+        feedback = set_metadata_row(row, enabled)
+        return False if feedback is None else self._show_feedback(feedback)
+
+    def fallback_upload(self, row):
+        """Zeile ohne passende tolino-Kopie als neue Kopie auswählen."""
+        if not self._action_ready(row, "upload", ensure_pair=False): return False
+        return self._show_feedback(fallback_upload_row(row))
+
+    def _download_ui_busy(self, busy, text=""):
+        self.feedback.setText(text if busy else "")
+
+    def download_copy(self, row):
+        """Diese tolino-Kopie aus dem Dialog heraus als Datei speichern."""
+        return self.downloads.start(row)
+
+    def toggle_delete(self, row):
+        """Löschmarkierung einer tolino-Kopie umschalten."""
+        feedback = toggle_delete_row(row, self._copy_label(row))
+        return False if feedback is None else self._show_feedback(feedback)
