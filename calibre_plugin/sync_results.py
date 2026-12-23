@@ -10,9 +10,8 @@ from qt.core import QMessageBox
 from calibre.gui2 import error_dialog, info_dialog
 from .comparison import comparison_progress_updates, comparison_read_updates
 from .config import account_by_name, load_state
-from .errors import TolinoError
 from .identifiers import book_uuid, calibre_key
-from .library import column_state, library_scope, update_progress_status, update_read_status, update_tolino_ids
+from .library import column_state, library_scope, update_progress_status, update_read_status
 from .tolino import log_warning, sanitize_error
 from .ui_common import (CANCEL_MESSAGE, SUCCEEDED_OUTCOME_KEYS,
                         _failed_operations, _operation_line, sync_result_text)
@@ -105,16 +104,13 @@ def write_reading_updates(dashboard, read_updates, progress_updates,
     return written
 
 
-def _mirror_state(dashboard, state, book_ids, book_ids_by_key, name, columns):
-    id_updates = []
+def _mirror_state(state, book_ids, book_ids_by_key):
     read_updates = dict.fromkeys(book_ids)
     progress_updates = dict.fromkeys(book_ids)
     for key, entry in state.items():
         if not isinstance(entry, dict): continue
         book_id = book_ids_by_key.get(str(key))
         if book_id is None: continue
-        if entry.get("tolino_id"):
-            id_updates.append((book_id, entry["tolino_id"]))
         reading = entry.get("reading")
         if not isinstance(reading, dict): continue
         if isinstance(reading.get("read"), bool):
@@ -122,36 +118,28 @@ def _mirror_state(dashboard, state, book_ids, book_ids_by_key, name, columns):
         progress = reading.get("progress")
         if isinstance(progress, dict) and "percent" in progress:
             progress_updates[book_id] = progress.get("percent")
-    written = 0
-    if columns["id"] and name:
-        try:
-            written = update_tolino_ids(dashboard.gui.current_db, id_updates, account_name=name)
-        except Exception as exc:
-            log_warning('tolino-IDs konnten nicht aktualisiert werden: %s' % sanitize_error(exc))
-        if written:
-            refresh_book_rows(dashboard, {book_id for book_id, _ in id_updates})
-    return written, list(read_updates.items()), list(progress_updates.items())
+    return list(read_updates.items()), list(progress_updates.items())
 
 
 def mirror_account_reading(dashboard, account_name=None):
-    """Gespeicherte tolino-IDs und Lesewerte des Kontos in Calibre spiegeln.
+    """Gespeicherte Lesewerte des Kontos in Calibre spiegeln.
 
-    Gesetzt werden nur IDs aus dem Konto-State: eine gespeicherte ID erreicht
-    die Spalte auch ohne abgeschlossenen Lauf, ein beim Schliessen
-    abgebrochener Upload wird beim naechsten Oeffnen nachgezogen. Eine
-    Zuordnung entfernt nur `persist_sync_result`; ohne eine dieser Spalten
-    gibt es nichts zu schreiben, die Bibliothek wird gar nicht erst gelesen.
+    Gesetzt werden nur bestätigte Lesewerte aus dem Konto-State; sie
+    erreichen die Spalten auch ohne abgeschlossenen Lauf. Ohne Lese- oder
+    Fortschrittsspalte gibt es nichts zu schreiben, die Bibliothek wird gar
+    nicht erst gelesen.
     """
     try:
         columns = column_state(dashboard.gui.current_db)
-        if not (columns["id"] or columns["read"] or columns["progress"]): return 0
+        if not (columns["read"] or columns["progress"]): return 0
         name = str(account_name or getattr(dashboard, "account_name", "") or "")
         account = account_by_name(name) or {}
         state = load_state(account.get("state"))
         book_ids, book_ids_by_key, _key_of = book_key_index(dashboard)
         if not book_ids: return 0
-        written, read_updates, progress_updates = _mirror_state(dashboard, state, book_ids, book_ids_by_key, name, columns)
-        return written + write_reading_updates(
+        read_updates, progress_updates = _mirror_state(
+            state, book_ids, book_ids_by_key)
+        return write_reading_updates(
             dashboard, read_updates, progress_updates,
             "Lese-Spalten konnten nicht aktualisiert werden")
     except Exception as exc:
@@ -172,35 +160,12 @@ def mirror_comparison_reading(dashboard, comparison):
         "Lesewerte konnten nicht nach Calibre gespiegelt werden")
 
 
-def _stored_id_updates(dialog, updates, account_name):
-    if not account_name or not updates: return []
-    state = load_state((account_by_name(account_name) or {}).get("state"))
-    _book_ids, _book_ids_by_key, key_of = book_key_index(dialog)
-    if not key_of:
-        # Ohne lesbare Bibliothek gibt es keine verlässliche Zuordnung. Der
-        # Fehler verhindert sowohl das Löschen gespeicherter IDs als auch
-        # eine stillschweigende Erfolgsmeldung.
-        raise TolinoError(
-            "Die Bibliothek konnte nicht gelesen werden; tolino-IDs wurden "
-            "nicht gespiegelt.", code="N02",
-            short="Die Bibliothek konnte nicht gelesen werden.")
-    found = []
-    for book_id, _tolino_id in updates:
-        entry = state.get(str(key_of.get(book_id)))
-        # Fehlt das Buch im Konto, gibt es fuer dieses Konto keine Zuordnung
-        # (etwa nach dem Loeschen): die Spalte wird geleert.
-        found.append((book_id, entry.get('tolino_id') if isinstance(entry, dict) else ''))
-    return found
-
-
 def persist_sync_result(dialog, updates, worker=None):
-    """Tolino-IDs, Lesestatus und Fortschritt in Calibre spiegeln.
+    """Lesestatus und Fortschritt in Calibre spiegeln.
 
     Den Konto-Zustand sichern die Worker selbst; hier laufen nur die
     Calibre-Schreibvorgänge, einzeln abgesichert: ein Fehler in einer Spalte
-    darf die anderen nicht blockieren. Anders als der additive Abgleich beim
-    Öffnen (`mirror_account_reading`) leert dieser Weg auch Zuordnungen.
-    `worker` ist der Worker DIESES Laufs:
+    darf die anderen nicht blockieren. `worker` ist der Worker DIESES Laufs:
     nach einem Thread-Timeout beim Schliessen ist `dialog.worker` schon leer.
     """
     worker = worker if worker is not None else getattr(dialog, "worker", None)
@@ -208,7 +173,7 @@ def persist_sync_result(dialog, updates, worker=None):
     account_name = str(getattr(worker, "account_name", None) or dialog_account)
     columns = getattr(getattr(worker, "context", None), "columns", {}) or {}
     # Die Bibliothek des Starts ist die einzige, in die dieser Lauf schreiben
-    # darf: sonst landen tolino-IDs in einer anderen Bibliothek.
+    # darf: sonst landen Lesewerte in einer anderen Bibliothek.
     start_scope = str(getattr(getattr(worker, 'context', None), 'library_scope', '') or '')
     if start_scope:
         try:
@@ -219,23 +184,16 @@ def persist_sync_result(dialog, updates, worker=None):
         if current_scope != start_scope:
             log_warning('Bibliothek gewechselt: Sync-Lauf abgebrochen, es wurde nichts gespeichert.')
             return ["Bibliothek gewechselt – Lauf abgebrochen"]
-    writers = [
-        # Zuordnungen erst hier bestimmen: ein Lesefehler gilt so als Fehler
-        # dieser Spalte, und ohne tolino-ID-Spalte wird nichts vorbereitet.
-        (bool(columns.get("id")), "tolino-IDs",
-         lambda db: update_tolino_ids(
-             db, _stored_id_updates(dialog, updates, account_name),
-             account_name=account_name)),
-    ]
+    writers = []
     if account_name and account_name == dialog_account:
-        writers.extend([
+        writers = [
             (bool(columns.get("read")), "Lesestatus",
              lambda db: update_read_status(
                  db, list(getattr(worker, "read_updates", ()) or ()))),
             (bool(columns.get("progress")), "Lesefortschritt",
              lambda db: update_progress_status(
                  db, list(getattr(worker, "progress_updates", ()) or ()))),
-        ])
+        ]
     failures = []
 
     def _failed(label, exc):

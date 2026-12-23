@@ -5,13 +5,11 @@ Konto-Zuordnung der Spalten und die Rückmeldung je Ausgang. Worker und
 Dashboard sind echte Objekte bzw. das vorhandene Dashboard-Doppel.
 """
 from contextlib import contextmanager
-import json
 import types
 from unittest.mock import patch
 
 from .. import config
-from ..library import (TOLINO_COLUMN, TOLINO_PROGRESS_COLUMN,
-                      TOLINO_READ_COLUMN)
+from ..library import TOLINO_PROGRESS_COLUMN, TOLINO_READ_COLUMN
 from ..run_context import RunContext
 from ._support import (UUID, CalibreDatabase, PreferencesCase,
                        break_settings, dashboard_stub,
@@ -31,7 +29,7 @@ class OrchestrationCase(PreferencesCase):
     def worker(self, account="A", outcome=None, updates=((1, "neu-1"),)):
         context = RunContext.from_values(
             {"account_name": account, "preferred_formats": ["EPUB"]},
-            columns={"id": True, "read": True, "progress": True})
+            columns={"read": True, "progress": True})
         worker = self.ui.workers.SyncWorker(context, [], [], state={})
         worker.account_name = account
         worker.outcome = dict(outcome if outcome is not None
@@ -52,10 +50,6 @@ class OrchestrationCase(PreferencesCase):
             dashboard.isVisible = lambda: visible
         return dashboard
 
-    def stored_ids(self, account="A", tolino_id="neu-1"):
-        config.save_account(account, {"state": {
-            UUID: {"tolino_id": tolino_id}}})
-
     def method(self, name):
         return self.ui.dashboard.SyncDashboard.__dict__[name].__get__
 
@@ -65,8 +59,7 @@ class OrchestrationCase(PreferencesCase):
 
 def full_database(fail=()):
     database = CalibreDatabase(
-        {TOLINO_COLUMN: {"datatype": "text"},
-         TOLINO_READ_COLUMN: {"datatype": "bool"},
+        {TOLINO_READ_COLUMN: {"datatype": "bool"},
          TOLINO_PROGRESS_COLUMN: {"datatype": "int"}},
         fail=set(fail), books=[1])
     database.api.values[("uuid", 1)] = UUID
@@ -77,35 +70,30 @@ class PersistTests(OrchestrationCase):
 
     def test_reading_columns_only_for_the_displayed_account(self):
         worker = self.worker(account="B")
-        self.stored_ids("B")
         database = full_database()
         failures = self.ui.sync_results.persist_sync_result(
             self.dashboard(worker, database, account="A"), worker.updates)
         self.assertEqual([], failures)
-        self.assertEqual([TOLINO_COLUMN],
-                         [column for column, _values in database.api.writes])
+        self.assertEqual([], database.api.writes)
 
         database = full_database()
         worker = self.worker(account="A")
-        self.stored_ids("A")
         self.ui.sync_results.persist_sync_result(
             self.dashboard(worker, database), worker.updates)
-        self.assertEqual([TOLINO_COLUMN, TOLINO_READ_COLUMN,
-                          TOLINO_PROGRESS_COLUMN],
+        self.assertEqual([TOLINO_READ_COLUMN, TOLINO_PROGRESS_COLUMN],
                          [column for column, _values in database.api.writes])
 
-    def test_a_missing_new_api_never_clears_stored_ids(self):
+    def test_a_missing_new_api_is_reported(self):
         worker = self.worker()
         worker.context = RunContext.from_values(
             {"account_name": "A", "preferred_formats": ["EPUB"]},
-            columns={"id": True})
-        self.stored_ids()
+            columns={"read": True})
         database = types.SimpleNamespace(
-            field_metadata={TOLINO_COLUMN: {"datatype": "text"}},
+            field_metadata={TOLINO_READ_COLUMN: {"datatype": "bool"}},
             new_api=None)
         failures = self.ui.sync_results.persist_sync_result(
             self.dashboard(worker, database), worker.updates)
-        self.assertEqual(["tolino-IDs"], failures)
+        self.assertEqual(["Lesestatus"], failures)
 
 
 class PairingSaveTests(OrchestrationCase):
@@ -156,41 +144,50 @@ class MirrorTests(OrchestrationCase):
 
     def all_columns_database(self):
         database = CalibreDatabase(
-            {TOLINO_COLUMN: {"datatype": "text"},
-             TOLINO_READ_COLUMN: {"datatype": "bool"},
+            {TOLINO_READ_COLUMN: {"datatype": "bool"},
              TOLINO_PROGRESS_COLUMN: {"datatype": "int"}}, books=[1])
         database.api.values[("uuid", 1)] = UUID
         return database
 
-    def test_ids_and_reading_reach_the_columns_from_the_state(self):
-        # Nur die ID-Spalte: der Abgleich braucht keine Lesespalte, und ein
+    def test_reading_reaches_the_columns_from_the_state(self):
+        # Nur die Lesespalte: der Fortschritt bleibt aussen vor, und ein
         # zweiter Aufruf schreibt nichts.
         config.save_account("A", {"refresh_token": "tok-A", "state": {
-            UUID: {"tolino_id": "d1"}}})
-        database = CalibreDatabase({TOLINO_COLUMN: {"datatype": "text"}},
+            UUID: {"tolino_id": "d1", "reading": {
+                "read": True, "progress": {"percent": 42}}}}})
+        database = CalibreDatabase({TOLINO_READ_COLUMN: {"datatype": "bool"}},
                                    books=[1])
         database.api.values[("uuid", 1)] = UUID
         dashboard = self.dashboard(self.worker(), database)
         self.assertEqual(1, self.ui.sync_results.mirror_account_reading(
             dashboard, "A"))
-        self.assertEqual({"A": "d1"},
-                         json.loads(database.api.values[(TOLINO_COLUMN, 1)]))
+        self.assertIs(True, database.api.values[(TOLINO_READ_COLUMN, 1)])
         self.assertEqual(0, self.ui.sync_results.mirror_account_reading(
             dashboard, "A"))
         self.assertEqual(1, len(database.api.writes))
 
-        # Alle Spalten: ID, Lesestatus und Fortschritt kommen zusammen an.
+        # Alle Lesespalten: Lesestatus und Fortschritt kommen zusammen an.
         config.save_account("B", {"refresh_token": "tok-B", "state": {
             UUID: {"tolino_id": "d2", "reading": {
                 "read": True, "progress": {"percent": 42}}}}})
         database = self.all_columns_database()
         dashboard = self.dashboard(self.worker("B"), database, account="B")
         self.ui.sync_results.mirror_account_reading(dashboard, "B")
-        self.assertEqual({"B": "d2"},
-                         json.loads(database.api.values[(TOLINO_COLUMN, 1)]))
         self.assertIs(True, database.api.values[(TOLINO_READ_COLUMN, 1)])
         self.assertEqual(42,
                          database.api.values[(TOLINO_PROGRESS_COLUMN, 1)])
+
+    def test_removed_id_column_is_never_written(self):
+        config.save_account("A", {"refresh_token": "tok-A", "state": {
+            UUID: {"tolino_id": "d1", "reading": {
+                "read": True, "progress": {"percent": 42}}}}})
+        database = CalibreDatabase(
+            {"#tolino_id": {"datatype": "text"}}, books=[1])
+        database.api.values[("uuid", 1)] = UUID
+        dashboard = self.dashboard(self.worker(), database)
+        self.assertEqual(0, self.ui.sync_results.mirror_account_reading(
+            dashboard, "A"))
+        self.assertEqual([], database.api.writes)
 
 
 class ReportTests(OrchestrationCase):
@@ -205,15 +202,16 @@ class ReportTests(OrchestrationCase):
             yield calls
 
 
-    def test_a_failed_run_keeps_the_ids_of_completed_uploads(self):
+    def test_a_failed_run_keeps_confirmed_reading_columns(self):
         worker = self.worker(outcome={"failed": 1})
-        self.stored_ids()
         database = full_database()
         dashboard = self.dashboard(worker, database)
         with self.recorded() as recorded:
             self.method("sync_failed")(dashboard)(
                 "Die Verbindung ist fehlgeschlagen.")
-        self.assertIn(TOLINO_COLUMN,
+        self.assertIn(TOLINO_READ_COLUMN,
+                      [column for column, _values in database.api.writes])
+        self.assertIn(TOLINO_PROGRESS_COLUMN,
                       [column for column, _values in database.api.writes])
         self.assertIn("Die Verbindung ist fehlgeschlagen",
                       recorded["error"][0][2])

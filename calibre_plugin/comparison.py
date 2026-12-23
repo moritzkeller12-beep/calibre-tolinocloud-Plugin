@@ -511,7 +511,7 @@ def compare_inventory(metadata_by_id, state, inventory, preferred_formats=(),
 
     Matching is deliberately conservative and ordered:
 
-    1. the stored tolino ID (sync state or account-specific ``#tolino_id``),
+    1. the stored tolino ID of the active account's sync state,
     2. one unique *valid* ISBN,
     3. one unique normalized title+author pair.
 

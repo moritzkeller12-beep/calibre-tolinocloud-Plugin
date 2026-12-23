@@ -18,7 +18,7 @@ verschlüsselte Web-Reader-Tokens zusätzlich PyCryptodome.
 
 Plugin öffnen und **Bei tolino anmelden**. Ohne Browser lassen sich Zugangstoken und Gerätekennung in den Einstellungen unter **Erweiterte Angaben** eintragen. Danach **Calibre mit tolino vergleichen** wählen, gewünschte Aktionen auswählen und **Änderungen synchronisieren**. Offene Fälle erscheinen unter **Bücher prüfen**: Dort lassen sich Bücher zuordnen, unterschiedliche Buchangaben klären, Bücher hochladen, tolino-Kopien herunterladen, zur Löschung vormerken oder Unterschiede bei gekauften tolino-Büchern dauerhaft ignorieren.
 
-Die Calibre-Spalten (`#tolino_id`, `#tolino_read`, `#tolino_progress`, `#tolino_ignore`) sind optional; in **Einstellungen …** legt jeder Knopf nur seine eigene Spalte an – danach Calibre neu starten.
+Die Calibre-Spalten (`#tolino_read`, `#tolino_progress`, `#tolino_ignore`) sind optional. In **Einstellungen …** stehen vorhandene Spalten als «vorhanden»; nur fehlende lassen sich einzeln anlegen – danach Calibre neu starten. Die Zwecke stehen direkt bei jeder Spalte: Lesestatus und Lesefortschritt nur zur Anzeige, `#tolino_ignore` schliesst Bücher mit «Ja» vom Abgleich und Hochladen aus.
 
 Beim Öffnen vergleicht das Plugin automatisch die installierte Version mit dem Stand auf GitHub (`main`) und zeigt das Ergebnis unter «Schliessen»: «Plugin aktuell 0.1.11», «Vorabversion 0.1.11» oder «Update auf 0.1.12 verfügbar». Die Prüfung läuft im Hintergrund und ändert nichts; die neue ZIP lässt sich wie oben beschrieben installieren.
 

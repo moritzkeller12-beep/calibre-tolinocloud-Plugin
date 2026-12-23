@@ -141,7 +141,7 @@ class SyncDashboard(DashboardParts, QDialog):
         sichtbare Konto wird gespeichert, das gewählte wird das aktive, und
         `load_values` holt Buchhändler, Gerätekennung und Anmeldung dazu.
         Angezeigtes und aktives Konto sind danach IMMER dasselbe: sonst
-        lesen settings() und die tolino-ID-Zuordnung das vorherige Konto.
+        lesen settings() und die Konto-Zuordnung das vorherige Konto.
         """
         name = str(name or "")
         if not name or name == self.account_name:
@@ -260,6 +260,7 @@ class SyncDashboard(DashboardParts, QDialog):
 
     def open_settings(self):
         """Einstellungen öffnen – speichert beim Schliessen."""
+        self._refresh_column_rows()
         self.settings_dialog.exec()
 
     def close_settings(self):
@@ -863,16 +864,17 @@ class SyncDashboard(DashboardParts, QDialog):
     def sync_completed(self, updates):
         """Erfolgreicher Lauf (auch nach regulaerem Abbruch).
 
-        Die tolino-IDs landen unter dem KONTO DES LAUFS; Lesewerte werden nur
-        ueberschrieben, solange dieses Konto noch angezeigt wird.
+        Lesewerte werden nur ueberschrieben, solange das Konto des Laufs noch
+        angezeigt wird.
         """
         report_sync(self, *finish_sync(self, updates, self.worker))
 
     @gui_guard
     def sync_failed(self, message):
         worker = self.worker
-        # Auch ein Fehlerlauf hat evtl. schon Uploads abgeschlossen: deren
-        # tolino-IDs in die Spalte schreiben, niemals für ein anderes Konto.
+        # Auch ein Fehlerlauf hat evtl. schon Buchangaben und Uploads
+        # abgeschlossen: bestätigte Lesewerte in die Spalten schreiben,
+        # niemals für ein anderes Konto.
         outcome, failures = finish_sync(self, getattr(worker, 'updates', ()), worker)
         report_sync(
             self, outcome, failures,

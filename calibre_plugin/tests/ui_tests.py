@@ -13,6 +13,8 @@ import unittest
 from unittest.mock import mock_open, patch
 
 from ..comparison import compare_inventory
+from ..library import (COLUMN_PURPOSES, TOLINO_IGNORE_COLUMN,
+                       TOLINO_READ_COLUMN)
 from ._support import OTHER, RecordingMenu, UUID, SyncThread, UiCase
 
 
@@ -300,6 +302,42 @@ class DashboardLayoutTests(UiCase):
         self.assertFalse(dashboard.partner.isHidden())
         dashboard.advanced_toggle.setChecked(False)
         self.assertTrue(dashboard.hardware.isHidden())
+        dashboard.close()
+
+    def test_settings_show_missing_columns_and_explain_purposes(self):
+        class Dashboard(self.ui.dashboard.SyncDashboard):
+            def load_values(self):
+                pass
+
+            def check_update(self):
+                pass
+
+        class Database:
+            field_metadata = {
+                TOLINO_READ_COLUMN: {"datatype": "bool"},
+                TOLINO_IGNORE_COLUMN: {"datatype": "bool"}}
+            dbpath = self.id()
+
+        dashboard = Dashboard(None)
+        self.addCleanup(dashboard.deleteLater)
+        dashboard.gui = types.SimpleNamespace(current_db=Database())
+        dashboard._refresh_column_rows()
+        self.assertFalse(dashboard.column_status["tolino_read"].isHidden())
+        self.assertTrue(dashboard.column_buttons["tolino_read"].isHidden())
+        self.assertTrue(dashboard.column_status["tolino_progress"].isHidden())
+        self.assertFalse(
+            dashboard.column_buttons["tolino_progress"].isHidden())
+        self.assertFalse(dashboard.column_status["tolino_ignore"].isHidden())
+        self.assertTrue(dashboard.column_buttons["tolino_ignore"].isHidden())
+        labels = [label.text() for label in dashboard.settings_dialog.findChildren(
+            self.ui.dialogs.QLabel)]
+        self.assertIn("vorhanden", labels)
+        self.assertIn("#tolino_progress anlegen …",
+                      [button.text() for button in dashboard.findChildren(
+                          self.ui.dialogs.QPushButton)])
+        for purpose in COLUMN_PURPOSES.values():
+            self.assertIn(purpose, labels)
+        self.assertNotIn("#tolino_id", labels)
         dashboard.close()
 
 

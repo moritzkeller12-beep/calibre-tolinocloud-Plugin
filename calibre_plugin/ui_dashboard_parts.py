@@ -1,7 +1,8 @@
 """Aufbau und Bestätigungen des Sync-Dashboards."""
 from calibre.gui2 import error_dialog, info_dialog
 from .identifiers import display_title
-from .library import COLUMN_KIND_NAMES, CUSTOM_COLUMNS, create_custom_columns
+from .library import (COLUMN_KIND_NAMES, COLUMN_PURPOSES, CUSTOM_COLUMNS,
+                      create_custom_columns, existing_custom_columns)
 from .partners import PARTNERS
 from .tolino import log_warning, sanitize_error
 from qt.core import (QComboBox, QDialog, QFormLayout, QGroupBox,
@@ -183,16 +184,28 @@ class DashboardParts:
         self.formats = QLineEdit()
         self.formats.setToolTip('EPUB oder PDF, durch Komma getrennt. Hochgeladen wird das erste vorhandene Format.')
         form.addRow("Dateiformate", self.formats)
+        form.addRow(_section_label("Calibre-Spalten (optional)"))
         self.column_buttons = {}
-        for index, (label, _name, datatype) in enumerate(CUSTOM_COLUMNS):
+        self.column_status = {}
+        for label, _name, datatype in CUSTOM_COLUMNS:
+            status = QLabel("vorhanden")
             button = _button(
                 "#%s anlegen …" % label,
-                "Legt die Spalte #%s (%s) an, falls sie fehlt. Vorhandene "
-                "Spalten bleiben unverändert."
+                "Legt die Spalte #%s (%s) an."
                 % (label, COLUMN_KIND_NAMES.get(datatype, datatype)),
                 lambda _checked=False, key=label: self.create_columns(key))
+            action = QHBoxLayout()
+            action.setContentsMargins(0, 0, 0, 0)
+            action.addWidget(status)
+            action.addWidget(button)
+            action.addStretch(1)
+            form.addRow("#%s" % label, action)
+            purpose = QLabel(COLUMN_PURPOSES.get(label, ""))
+            purpose.setWordWrap(True)
+            form.addRow("", purpose)
+            self.column_status[label] = status
             self.column_buttons[label] = button
-            form.addRow("Calibre-Spalten" if index == 0 else "", button)
+        self._refresh_column_rows()
 
     def _build_account_settings(self):
         form = self.settings_dialog.accounts_form
@@ -255,6 +268,20 @@ class DashboardParts:
         if dialog is not None and dialog.isVisible():
             dialog.adjustSize()
 
+    def _refresh_column_rows(self):
+        """Vorhandene Spalten als «vorhanden» zeigen, fehlende mit Knopf."""
+        database = getattr(self.gui, "current_db", None)
+        try:
+            existing = existing_custom_columns(database)
+        except Exception as exc:
+            log_warning("Calibre-Spalten konnten nicht geprüft werden: %s"
+                        % sanitize_error(exc))
+            existing = set()
+        for label, button in self.column_buttons.items():
+            present = label in existing
+            self.column_status[label].setVisible(present)
+            button.setVisible(not present)
+
     def create_columns(self, label):
         database = getattr(self.gui, "current_db", None)
         try:
@@ -264,6 +291,7 @@ class DashboardParts:
                         % (label, sanitize_error(exc)))
             error_dialog(self, "Spalte nicht angelegt", str(exc), show=True)
             return
+        self._refresh_column_rows()
         if not created:
             info_dialog(self, "Calibre-Spalte",
                         "Die Spalte #%s ist schon vorhanden." % label,

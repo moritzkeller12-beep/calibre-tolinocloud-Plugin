@@ -95,7 +95,7 @@ class WorkerCase(PreferencesCase):
         self.ui = ui_module_for(self, qt_stub=real_qt_stub())
         self.context = RunContext.from_values(
             {"account_name": "A", "preferred_formats": ["EPUB"]},
-            columns={"id": True, "read": True, "progress": True})
+            columns={"read": True, "progress": True})
 
     def run_with(self, worker, client):
         with patch.object(self.ui.workers.TOKEN_VAULT, "login",
