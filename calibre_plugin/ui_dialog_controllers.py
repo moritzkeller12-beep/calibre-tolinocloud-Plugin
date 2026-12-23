@@ -10,9 +10,9 @@ from .tolino import log_info
 from .ui_common import divider, scale_font
 from .ui_compare_model import (
     COPY_ACTIONS_HINT, DISABLED_TIPS, DOWNLOAD_LABEL, DOWNLOAD_TIP,
-    IGNORE_LABEL, IGNORE_TIP, PAIR_LABEL, PAIR_TIP, action_label, action_tip,
-    delete_label, delete_tip, row_capabilities, row_choice, _IS_DELETED,
-    _scan_rows)
+    IGNORE_LABEL, IGNORE_TIP, LOSS_BODY, LOSS_LEAD, PAIR_LABEL, PAIR_TIP,
+    REPLACE_LEAD, action_label, action_tip, delete_label, delete_tip,
+    row_capabilities, row_choice, _IS_DELETED, _scan_rows)
 
 
 def _selected_rows(table):
@@ -654,9 +654,7 @@ class ProblemCardsMixin:
     def _add_conflict_case(self, layout, row):
         body = self._case(layout, row)
         self._compare_rows(body, row)
-        body.addWidget(self._lead_label(
-            "Hochladen ersetzt die tolino-Kopie:",
-            "Lesestatus, Lesefortschritt und Sammlungen gehen verloren."))
+        body.addWidget(self._lead_label(REPLACE_LEAD, LOSS_BODY))
         caps = row_capabilities(row)
         meta = self._action_button(
             action_label("metadata"), action_tip("metadata", "select"),
@@ -682,9 +680,7 @@ class ProblemCardsMixin:
         if hint:
             self._text(body, hint)
         if row.get("status") != "new_in_calibre":
-            body.addWidget(self._lead_label(
-                "Ersetzt die tolino-Kopie:",
-                "Lesestatus, Lesefortschritt und Sammlungen gehen verloren."))
+            body.addWidget(self._lead_label(LOSS_LEAD, LOSS_BODY))
         selected = bool(row.get("upload"))
         button = self._action_button(
             action_label("upload", selected),

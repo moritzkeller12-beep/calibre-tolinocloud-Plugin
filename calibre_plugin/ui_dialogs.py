@@ -8,7 +8,7 @@ from .ui_common import (OPEN_POINTS_TEXT, SYNC_BUTTON_TEXT, _set_enabled,
 from .planning import plural
 from .comparison import comparison_sort_key
 from .library import TOLINO_IGNORE_COLUMN
-from .ui_downloads import DownloadSession
+from .ui_downloads import ClientSource, DownloadSession
 from .ui_dialog_controllers import InventoryTableMixin, ProblemCardsMixin
 from .ui_compare_model import (
     ACTION_TEXT as _ACTION_TEXT, ROW_ACTIONS as _ROW_ACTIONS,
@@ -104,7 +104,8 @@ class InventoryDialog(InventoryTableMixin, QDialog):
         self.on_ignore = on_ignore
         # Eine Anmeldung fuer das ganze Fenster: jede Aktion loggte sonst neu
         # ein und rotierte dabei den Refresh-Token.
-        self.downloads = DownloadSession(self, client_factory, self._download_ui_busy)
+        self.downloads = DownloadSession(
+            self, ClientSource(client_factory), self._download_ui_busy)
         self._technical_visible = False
         self.options = dict(options or {})
         self._syncing_checks = False
@@ -229,7 +230,8 @@ class InventoryDialog(InventoryTableMixin, QDialog):
         """Dialog «Bücher prüfen» öffnen und die Tabelle aktualisieren."""
         self._fill_remaining_rows()
         dialog = ProblemDialog(self.rows, on_pair=self.on_pair, parent=self,
-                               on_ignore=self.on_ignore)
+                               on_ignore=self.on_ignore,
+                               client_source=self.downloads.source)
         feedback = ""
         try:
             dialog.exec()
@@ -426,7 +428,7 @@ class ProblemDialog(ProblemCardsMixin, QDialog):
     """
 
     def __init__(self, rows, on_pair=None, parent=None, client_factory=None,
-                 on_ignore=None):
+                 on_ignore=None, client_source=None):
         QDialog.__init__(self, parent)
         self.setWindowTitle(OPEN_POINTS_TEXT)
         self.setMinimumSize(680, 480)
@@ -434,7 +436,13 @@ class ProblemDialog(ProblemCardsMixin, QDialog):
         self.rows = rows
         self.on_pair = on_pair
         self.on_ignore = on_ignore
-        self.downloads = DownloadSession(self, client_factory, self._download_ui_busy)
+        if client_source is None:
+            parent_session = getattr(parent, "downloads", None)
+            if parent_session is not None:
+                client_source = parent_session.source
+        self.downloads = DownloadSession(
+            self, client_source or ClientSource(client_factory),
+            self._download_ui_busy)
         self._cards = 0
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 12)

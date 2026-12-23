@@ -62,8 +62,8 @@ class RealDialogThreadTests(unittest.TestCase):
             button = next(button for button in solver.findChildren(
                 env.QtWidgets.QPushButton)
                 if button.text() == "Buch herunterladen …")
-            solver.downloads.client = FailingClient()
             parent.downloads.client = object()
+            solver.downloads.client = FailingClient()
             self.assertTrue(solver.download_copy(row))
             wait_for(2, solver.downloads.thread)
             self.assertEqual(2, len(files))
@@ -106,6 +106,38 @@ class RealDialogThreadTests(unittest.TestCase):
             self.assertIsNotNone(dialog.downloads.client)
             self.assertTrue(dialog.table.isEnabled())
             with open(target, "rb") as handle:
+                self.assertEqual(b"PK\x03\x04epub-success", handle.read())
+
+            rows = compare_inventory(
+                {}, {}, [{"tolino_id": "d2", "title": "Nur in tolino",
+                          "authors": "B", "isbn": ""}], ["EPUB"],
+                read_ids=set())
+            parent = env.dialogs.InventoryDialog(rows)
+            solver = env.dialogs.ProblemDialog(parent.rows, parent=parent)
+            row = next(item for item in parent.rows
+                       if item.get("tolino_id") == "d2")
+            button = next(button for button in solver.findChildren(
+                env.QtWidgets.QPushButton)
+                if button.text() == "Buch herunterladen …")
+            second = os.path.join(folder, "erfolg-problem.epub")
+            env.downloads.QFileDialog = types.SimpleNamespace(
+                getSaveFileName=lambda *args: (second, ""))
+            solver.downloads.client = WorkingClient()
+            self.assertTrue(solver.download_copy(row))
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                env.app.processEvents()
+                if len(infos) >= 2 and os.path.exists(second):
+                    thread = solver.downloads.thread
+                    if thread is None or not thread.isRunning():
+                        break
+                time.sleep(0.01)
+            env.app.processEvents()
+            self.assertEqual(2, len(infos))
+            self.assertIsNone(solver.downloads.thread)
+            self.assertIsNotNone(solver.downloads.client)
+            self.assertTrue(button.isEnabled())
+            with open(second, "rb") as handle:
                 self.assertEqual(b"PK\x03\x04epub-success", handle.read())
 
 
@@ -456,7 +488,8 @@ class ProblemSolverTests(UiCase):
         opened = []
         parent = self.ui.dialogs.InventoryDialog(rows)
         class Solver:
-            def __init__(self, rows, on_pair=None, parent=None, on_ignore=None):
+            def __init__(self, rows, on_pair=None, parent=None, on_ignore=None,
+                         client_source=None):
                 self.rows, self.feedback = rows, types.SimpleNamespace(
                     text=lambda: "Verbunden.")
             def exec(self):
@@ -978,8 +1011,8 @@ class DownloadBusyTests(UiCase):
             self.assertTrue(dialog.table.isEnabled())
             self.assertEqual(1, len(errors))
 
-            solver.downloads.client = FailingClient()
             parent.downloads.client = object()
+            solver.downloads.client = FailingClient()
             self.assertTrue(solver.download_copy(row))
             self.assertEqual(2, len(files))
             self.assertIsNone(solver.downloads.thread)

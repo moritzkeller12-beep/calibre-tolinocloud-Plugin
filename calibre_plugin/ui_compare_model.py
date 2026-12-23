@@ -328,6 +328,9 @@ IGNORE_TIP = ("Lässt Calibre-Buch und tolino-Kopie unverändert. Der Unterschie
 DOWNLOAD_TIP = "Speichert diese tolino-Kopie sofort als Datei. Der Speicherort wird abgefragt."
 COPY_ACTIONS_HINT = (DOWNLOAD_LABEL + " speichert die Kopie sofort. Löschung vormerken "
                      "wirkt erst mit «Änderungen synchronisieren».")
+REPLACE_LEAD = "Hochladen ersetzt die tolino-Kopie:"
+LOSS_LEAD = "Ersetzt die tolino-Kopie:"
+LOSS_BODY = "Lesestatus, Lesefortschritt und Sammlungen gehen verloren."
 DISABLED_TIPS = {
     "upload_no_book": "Nur in tolino – es gibt keine Calibre-Datei zum Hochladen.",
     "metadata_no_cloud": "Nur in Calibre – es gibt in tolino nichts zu aktualisieren.",

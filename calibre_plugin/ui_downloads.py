@@ -7,13 +7,30 @@ from .tolino import log_warning, report_error, sanitize_error
 from .ui_common import gui_guard, start_call
 
 
-class DownloadSession:
-    """Besitzt Client-Cache, Thread, Pfad, Buttons und Busy-Zustand eines Dialogs."""
+class ClientSource:
+    """Eine Anmeldung für einen oder mehrere Dialoge; einziger Client-Cache."""
 
-    def __init__(self, owner, client_factory=None, on_busy=None):
-        self.owner = owner
-        self.client_factory = client_factory
+    def __init__(self, factory=None):
+        self.factory = factory
         self.client = None
+
+    def get(self):
+        if self.client is None:
+            if self.factory is None:
+                raise RuntimeError("Keine Anmeldung verfügbar.")
+            self.client = self.factory()
+        return self.client
+
+    def clear(self):
+        self.client = None
+
+
+class DownloadSession:
+    """Besitzt Thread, Pfad, Buttons und Busy-Zustand eines Dialogs."""
+
+    def __init__(self, owner, client_source, on_busy=None):
+        self.owner = owner
+        self.source = client_source
         self._call_thread = None
         self._call_worker = None
         self.path = ""
@@ -22,20 +39,19 @@ class DownloadSession:
         self._on_busy = on_busy
 
     @property
+    def client(self):
+        return self.source.client
+
+    @client.setter
+    def client(self, value):
+        self.source.client = value
+
+    @property
     def thread(self):
         return self._call_thread
 
     def cloud_client(self):
-        """Eigene Anmeldung oder die des Elternfensters -- ohne zweiten Cache."""
-        if self.client is not None:
-            return self.client
-        if self.client_factory is not None:
-            self.client = self.client_factory()
-            return self.client
-        parent_session = getattr(self.owner.parent(), "downloads", None)
-        if parent_session is not None and parent_session is not self:
-            return parent_session.cloud_client()
-        raise RuntimeError("Keine Anmeldung verfügbar.")
+        return self.source.get()
 
     def start(self, row):
         return start_copy_download(self, row)
@@ -70,11 +86,7 @@ class DownloadSession:
 
     def _report_failure(self, exc):
         self._set_busy(False)
-        self.client = None
-        parent = self.owner.parent()
-        parent_session = getattr(parent, "downloads", None)
-        if parent_session is not None and parent_session is not self:
-            parent_session.client = None
+        self.source.clear()
         error_dialog(
             self.owner, "Download fehlgeschlagen",
             "Der Download ist fehlgeschlagen. Details stehen im Calibre-Log."
@@ -88,7 +100,7 @@ def download_name(row):
 
 
 def start_copy_download(session, row):
-    """Download starten; ein laufender Download wird nicht ein zweites Mal gestartet."""
+    """Download starten; ein laufender Download wird nicht doppelt gestartet."""
     if session.thread is not None:
         return False
     tolino_id = str(row.get("tolino_id") or "").strip()
