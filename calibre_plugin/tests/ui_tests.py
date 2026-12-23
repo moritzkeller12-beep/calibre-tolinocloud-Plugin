@@ -30,8 +30,7 @@ class RealDialogThreadTests(unittest.TestCase):
             env.downloads.QFileDialog = types.SimpleNamespace(
                 getSaveFileName=lambda *args: files.append(args)
                 or ("/tmp/e2e.epub", ""))
-            env.dialogs.error_dialog = lambda *args, **kwargs: errors.append(args)
-            env.problem.error_dialog = lambda *args, **kwargs: errors.append(args)
+            env.downloads.error_dialog = lambda *args, **kwargs: errors.append(args)
 
             def wait_for(count, thread):
                 deadline = time.monotonic() + 3
@@ -73,6 +72,41 @@ class RealDialogThreadTests(unittest.TestCase):
             self.assertIsNone(parent._cached_client)
             self.assertTrue(button.isEnabled())
             self.assertEqual(2, len(errors))
+
+    def test_real_thread_download_success_writes_file_and_restores(self):
+        from ._support import real_thread_dialogs
+
+        class WorkingClient:
+            def download(self, _book_id):
+                return b"PK\x03\x04epub-success"
+
+        with real_thread_dialogs() as env:
+            folder = tempfile.mkdtemp(prefix="tolino-download-")
+            self.addCleanup(shutil.rmtree, folder, True)
+            target = os.path.join(folder, "erfolg.epub")
+            infos = []
+            env.downloads.QFileDialog = types.SimpleNamespace(
+                getSaveFileName=lambda *args: (target, ""))
+            env.downloads.info_dialog = lambda *args, **kwargs: infos.append(args)
+            dialog = env.dialogs.InventoryDialog(comparison_rows(read_ids=set()))
+            dialog.table.selectRow(0)
+            dialog._cached_client = WorkingClient()
+            dialog.download_selected()
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                env.app.processEvents()
+                if not infos and os.path.exists(target):
+                    thread = dialog._call_thread
+                    if thread is None or not thread.isRunning():
+                        break
+                time.sleep(0.01)
+            env.app.processEvents()
+            self.assertEqual(1, len(infos))
+            self.assertIsNone(dialog._call_thread)
+            self.assertIsNotNone(dialog._cached_client)
+            self.assertTrue(dialog.table.isEnabled())
+            with open(target, "rb") as handle:
+                self.assertEqual(b"PK\x03\x04epub-success", handle.read())
 
 
 def comparison_rows(**kwargs):
@@ -934,9 +968,7 @@ class DownloadBusyTests(UiCase):
         with patch.object(self.ui.downloads, "QFileDialog",
                           types.SimpleNamespace(getSaveFileName=lambda *args:
                               files.append(args) or ("/tmp/async.epub", ""))), \
-             patch.object(self.ui.dialogs, "error_dialog",
-                          lambda *args, **kwargs: errors.append(args)), \
-             patch.object(self.ui.problem_dialog, "error_dialog",
+             patch.object(self.ui.downloads, "error_dialog",
                           lambda *args, **kwargs: errors.append(args)):
             dialog._cached_client = FailingClient()
             dialog.download_selected()

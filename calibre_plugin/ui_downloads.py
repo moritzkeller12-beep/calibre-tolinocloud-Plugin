@@ -3,8 +3,57 @@ import re
 
 from qt.core import QFileDialog, QMessageBox
 from calibre.gui2 import error_dialog, info_dialog
-from .tolino import log_warning, sanitize_error
-from .ui_common import start_call
+from .tolino import log_warning, report_error, sanitize_error
+from .ui_common import gui_guard, start_call
+
+
+class DownloadMixin:
+    """Gemeinsamer Download-Lebenszyklus für Dialoge mit tolino-Kopie."""
+
+    def _init_downloads(self, client_factory=None):
+        self.client_factory = client_factory
+        self._cached_client = None
+        self._call_thread = None
+        self._download_path = ""
+        self._download_buttons = []
+
+    def _cloud_client(self):
+        if self._cached_client is None:
+            factory = (self.client_factory
+                       or getattr(self.parent(), "_cloud_client", None))
+            if factory is None:
+                raise RuntimeError("Keine Anmeldung verfügbar.")
+            self._cached_client = factory()
+        return self._cached_client
+
+    def _start_download(self, row, set_busy):
+        return start_copy_download(self, row, self._cloud_client,
+                                   self._download_finished,
+                                   self._download_failed, set_busy)
+
+    def _update_download_buttons(self, busy):
+        for button, enabled in self._download_buttons:
+            try:
+                button.setEnabled(enabled and not busy)
+            except RuntimeError:
+                pass
+
+    @gui_guard
+    def _download_finished(self, result):
+        self._set_download_busy(False)
+        write_download(self, self._download_path, result)
+
+    @gui_guard
+    def _download_failed(self, exc):
+        self._set_download_busy(False)
+        self._cached_client = None
+        parent = self.parent()
+        if parent is not None and hasattr(parent, "_cached_client"):
+            parent._cached_client = None
+        error_dialog(
+            self, "Download fehlgeschlagen",
+            "Der Download ist fehlgeschlagen. Details stehen im Calibre-Log."
+            "\n\n" + report_error(exc, "Download"), show=True)
 
 
 def download_name(row):

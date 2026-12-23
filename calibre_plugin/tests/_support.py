@@ -141,6 +141,8 @@ def ui_module_for(test_case, qt_stub):
     for module_name in ("calibre_plugin.ui", "calibre_plugin.ui_common",
                         "calibre_plugin.ui_dialogs",
                         "calibre_plugin.ui_downloads",
+                        "calibre_plugin.ui_inventory_table",
+                        "calibre_plugin.ui_problem_cards",
                         "calibre_plugin.ui_problem_dialog",
                         "calibre_plugin.ui_compare_model",
                         "calibre_plugin.planning",
@@ -156,6 +158,7 @@ def ui_module_for(test_case, qt_stub):
     # ui-Modul (anderer Qt-Stub) und `from ... import ui` gäbe genau
     # diese alte Fassung zurück.
     for attribute in ("ui", "ui_common", "ui_dialogs", "ui_downloads",
+                      "ui_inventory_table", "ui_problem_cards",
                       "ui_problem_dialog", "ui_compare_model", "cdp_transport",
                       "ui_workers",
                       "ui_auth_workers", "ui_dashboard",
@@ -168,6 +171,8 @@ def ui_module_for(test_case, qt_stub):
     ui_module.common = importlib.import_module("calibre_plugin.ui_common")
     ui_module.dashboard = importlib.import_module("calibre_plugin.ui_dashboard")
     ui_module.dialogs = importlib.import_module("calibre_plugin.ui_dialogs")
+    ui_module.inventory_table = importlib.import_module("calibre_plugin.ui_inventory_table")
+    ui_module.problem_cards = importlib.import_module("calibre_plugin.ui_problem_cards")
     ui_module.downloads = importlib.import_module("calibre_plugin.ui_downloads")
     ui_module.problem_dialog = importlib.import_module("calibre_plugin.ui_problem_dialog")
     ui_module.model = importlib.import_module("calibre_plugin.ui_compare_model")
@@ -208,12 +213,14 @@ def real_thread_dialogs():
     calibre.gui2 = gui2
     names = ("qt", "qt.core", "calibre", "calibre.gui2",
              "calibre_plugin.ui_common", "calibre_plugin.ui_downloads",
+             "calibre_plugin.ui_inventory_table",
+             "calibre_plugin.ui_problem_cards",
              "calibre_plugin.ui_compare_model",
              "calibre_plugin.ui_problem_dialog", "calibre_plugin.ui_dialogs")
     saved = {name: sys.modules.get(name) for name in names}
     import calibre_plugin
-    attrs = ("ui_common", "ui_downloads", "ui_compare_model",
-             "ui_problem_dialog", "ui_dialogs")
+    attrs = ("ui_common", "ui_downloads", "ui_inventory_table", "ui_problem_cards",
+             "ui_compare_model", "ui_problem_dialog", "ui_dialogs")
     package_saved = {name: getattr(calibre_plugin, name, None) for name in attrs}
     for name in names:
         sys.modules.pop(name, None)
@@ -224,6 +231,8 @@ def real_thread_dialogs():
             app=app, QtWidgets=QtWidgets,
             dialogs=importlib.import_module("calibre_plugin.ui_dialogs"),
             downloads=importlib.import_module("calibre_plugin.ui_downloads"),
+            inventory_table=importlib.import_module("calibre_plugin.ui_inventory_table"),
+            problem_cards=importlib.import_module("calibre_plugin.ui_problem_cards"),
             problem=importlib.import_module("calibre_plugin.ui_problem_dialog"))
     finally:
         for name in names:
