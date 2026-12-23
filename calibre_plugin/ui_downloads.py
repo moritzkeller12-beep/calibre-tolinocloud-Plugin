@@ -1,4 +1,4 @@
-"""Gemeinsamer Download-Lebenszyklus für Vergleichsfenster und «Bücher prüfen»."""
+"""Gemeinsamer Ablauf zum Herunterladen für Vergleichsfenster und «Bücher prüfen»."""
 import re
 
 from qt.core import QFileDialog, QMessageBox
@@ -51,7 +51,7 @@ class DownloadSession:
         return self._call_thread
 
     def start(self, row):
-        """Download starten; ein laufender Download wird nicht doppelt gestartet."""
+        """Herunterladen starten; ein laufendes Herunterladen wird nicht doppelt gestartet."""
         if self.thread is not None:
             return False
         tolino_id = str(row.get("tolino_id") or "").strip()

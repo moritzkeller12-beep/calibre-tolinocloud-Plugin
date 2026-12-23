@@ -721,7 +721,7 @@ class ProblemSolverTests(UiCase):
         self.assertTrue(solver.isVisible())
         solver.hide()
 
-    def test_changed_file_gets_upload_card(self):
+    def test_changed_file_gets_upload_card_without_preselection(self):
         book = self.local_book(isbn="9780306406157")
         book["format_signatures"] = {"EPUB": "neu"}
         rows = compare_inventory(
@@ -732,18 +732,24 @@ class ProblemSolverTests(UiCase):
                          (rows[0]["status"], rows[0]["file_changed"]))
         parent = self.ui.dialogs.InventoryDialog(rows)
         row = parent.rows[0]
+        self.assertFalse(row["upload"])
+        self.assertFalse(row["metadata"])
+        parent.apply_recommended()
+        self.assertFalse(row["upload"])
         solver = self.ui.dialogs.ProblemDialog(parent.rows, parent=parent)
         labels = visible_texts(solver)
         self.assertIn("Bücher hochladen", labels)
         self.assertIn("Die Buchdatei unterscheidet sich.", labels)
         self.assertTrue(any("Lesestatus, Lesefortschritt und Sammlungen" in text
                             for text in labels))
-        self.assertTrue(row["upload"])
-        self.assertFalse(row["metadata"])
-        self.assertTrue(solver.set_upload(row, False))
-        self.assertFalse(row["upload"])
+        self.assertIn("Hochladen auswählen",
+                      [button.text() for button in solver.findChildren(
+                          self.ui.dialogs.QPushButton)])
+        self.assertTrue(any("Nicht ausgewählt:" in text for text in labels))
         self.assertTrue(solver.set_upload(row, True))
         self.assertTrue(row["upload"])
+        self.assertTrue(solver.set_upload(row, False))
+        self.assertFalse(row["upload"])
 
     def test_sections_show_only_cases_that_exist(self):
         rows = compare_inventory(

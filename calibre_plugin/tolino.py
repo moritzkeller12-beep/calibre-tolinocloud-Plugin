@@ -704,13 +704,13 @@ class TolinoClient:
         dict; the merged dict goes back via PUT as {"uploadMetaData": …}.
         """
         if not isinstance(fields, dict) or not fields:
-            raise TolinoApiError("Metadaten-Update ohne Felder.", code="E99", short="Es gibt nichts zu aktualisieren.")
+            raise TolinoApiError("Buchangaben-Update ohne Felder.", code="E99", short="Es gibt nichts zu aktualisieren.")
         url = BASE_URL + '/meta/?deliverableId=' + _url_quote(str(deliverable_id))
         book = self._request(url)
         metadata = book.get("metadata") if isinstance(book, dict) else None
         if not isinstance(metadata, dict):
             raise _n02(
-                "Tolino hat keine Metadaten zu %s geliefert." % deliverable_id,
+                "Tolino hat keine Buchangaben zu %s geliefert." % deliverable_id,
                 "tolino hat keine Daten zu diesem Buch geliefert.")
         metadata.update(fields)
         self._request(url, 'PUT', {'uploadMetaData': metadata}, content_type='application/json')
@@ -722,7 +722,7 @@ class TolinoClient:
         if not isinstance(verified_metadata, dict) or any(
                 verified_metadata.get(key) != value
                 for key, value in fields.items()):
-            raise _n02('tolino hat das Metadaten-Update nicht bestaetigt.', 'tolino hat die Buchangaben nicht übernommen.')
+            raise _n02('tolino hat das Buchangaben-Update nicht bestaetigt.', 'tolino hat die Buchangaben nicht übernommen.')
         return verified_metadata
 
     def probe_session(self):
@@ -833,7 +833,7 @@ class TolinoClient:
         except OSError as exc:
             if isinstance(exc, HTTPError):
                 exc.close()
-            raise TolinoApiError("Download von Tolino fehlgeschlagen: %s" %
+            raise TolinoApiError("Herunterladen von Tolino fehlgeschlagen: %s" %
                                  sanitize_error(exc, (self.refresh, self.access)),
                                  code="N02", short="Das Buch konnte nicht heruntergeladen werden.")
         if content[:4] not in (b"%PDF", b"PK\x03\x04"):

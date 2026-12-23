@@ -34,6 +34,34 @@ def _selected_rows(table):
     return [index.row() for index in table.selectionModel().selectedRows()]
 
 
+class _Feedback:
+    """Gemeinsamer Rückmelde- und Download-Busy-Hook beider Dialoge."""
+
+    def __init__(self, dialog, label, controls=(), busy_label=None, on_idle=None):
+        self.dialog = dialog
+        self.label = label
+        self.controls = tuple(controls)
+        self.busy_label = busy_label
+        self.on_idle = on_idle
+
+    def show(self, text):
+        self.label.setText(text)
+        self.label.setVisible(bool(text))
+
+    def busy(self, busy, text=""):
+        _set_enabled(self.dialog, self.controls, not busy)
+        if busy:
+            message = text or "Verbindung zu tolino …"
+            if self.busy_label is not None:
+                self.busy_label.setText(message)
+            else:
+                self.show(message)
+        elif self.on_idle is not None:
+            self.on_idle()
+        else:
+            self.show("")
+
+
 class _CellCheckDelegate(QStyledItemDelegate):
     """Schaltet eine Auswahlzelle beim Klick auf die ganze Zelle um.
 
@@ -128,7 +156,7 @@ class InventoryDialog(QDialog):
     DELETE_TOOLTIP = 'Zum Löschen vorgemerkt – zuerst «%s».' % delete_label(True)
     TITLE_TEXT = "Calibre mit tolino vergleichen"
     INTRO_TIP = ("Wähle pro Buch: Hochladen (Buchdatei), Buchangaben "
-                 "(Titel, Autor, ISBN) oder Lesestatus. Unklare Fälle "
+                 "(Titel, Autor, ISBN) oder Lesestatus. Offene Fälle "
                  "klärst du unter «Bücher prüfen». Synchronisiert wird "
                  "erst mit «Änderungen synchronisieren».")
 
@@ -139,8 +167,10 @@ class InventoryDialog(QDialog):
         """Vorschläge für Hochladen und Buchangaben dieser Zeile.
 
         Unsichere Zuordnungen bleiben unverändert, da ein Hochladen Duplikate
-        erzeugen könnte. Bücher ohne passendes Dateiformat erhalten keinen
-        Hochladen-Vorschlag.
+        erzeugen könnte. Auch eine geänderte Buchdatei wird nicht vorausgewählt:
+        Hochladen ersetzt die tolino-Kopie und kann Lesestatus, Lesefortschritt
+        und Sammlungen verlieren; die Auswahl trifft der Nutzer bewusst. Bücher
+        ohne passendes Dateiformat erhalten keinen Hochladen-Vorschlag.
         """
         caps = row_capabilities(row)
         if not caps["usable"] or row.get("status") == "review": return (False, False)
@@ -148,7 +178,7 @@ class InventoryDialog(QDialog):
             if row.get("stale_cloud_id"): return (False, False)
             return (caps["upload"], False)
         if row.get("status") == "changed":
-            if row.get("file_changed"): return (caps["upload"], False)
+            if row.get("file_changed"): return (False, False)
             return (False, caps["metadata"])
         return (False, False)
 
@@ -158,10 +188,6 @@ class InventoryDialog(QDialog):
         self.setWindowTitle(self.TITLE_TEXT)
         self.on_pair = on_pair
         self.on_ignore = on_ignore
-        # Eine Anmeldung fuer das ganze Fenster: jede Aktion loggte sonst neu
-        # ein und rotierte dabei den Refresh-Token.
-        self.downloads = DownloadSession(
-            self, ClientSource(client_factory), self._download_ui_busy)
         self._technical_visible = False
         self.options = dict(options or {})
         self._syncing_checks = False
@@ -177,6 +203,15 @@ class InventoryDialog(QDialog):
         self._build_toolbar(layout)
         self._build_table(layout)
         self._build_footer(layout)
+        self._feedback = _Feedback(
+            self, self.action_feedback,
+            ("table", "confirm", "row_actions", "solve_button",
+             "recommend", "clear_selection"),
+            busy_label=self.summary, on_idle=self._update_summary)
+        # Eine Anmeldung fuer das ganze Fenster: jede Aktion loggte sonst neu
+        # ein und rotierte dabei den Refresh-Token.
+        self.downloads = DownloadSession(
+            self, ClientSource(client_factory), self._feedback.busy)
 
     def _prepare_rows(self, rows):
         for row in rows:
@@ -604,10 +639,6 @@ class InventoryDialog(QDialog):
                 model.select(
                     self.table.model().index(index, self.TITLE_COLUMN), flags)
 
-    def _set_feedback(self, text):
-        self.action_feedback.setText(text)
-        self.action_feedback.setVisible(bool(text))
-
     def solve_uncertain(self):
         """Dialog «Bücher prüfen» öffnen und die Tabelle aktualisieren."""
         self._fill_remaining_rows()
@@ -622,7 +653,7 @@ class InventoryDialog(QDialog):
             dialog.deleteLater()
         self._rebuild_table(self.rows)
         if feedback:
-            self._set_feedback(feedback)
+            self._feedback.show(feedback)
 
     def clear_all_selection(self):
         """Auswahl und Löschmarkierungen in einem Schritt zurücksetzen."""
@@ -721,13 +752,13 @@ class InventoryDialog(QDialog):
         self._update_summary()
         feedback_template, empty = self.ACTION_TEXT[(key, bool(value))]
         if not changed:
-            self._set_feedback("")
+            self._feedback.show("")
             singular, many = empty
             QMessageBox.information(self, "Nichts geändert",
                                     singular if len(marked) == 1 else many)
             return
         skipped_note = "; %d übersprungen" % skipped if skipped else ""
-        self._set_feedback(
+        self._feedback.show(
             feedback_template % (changed, len(marked), skipped_note))
 
     def _update_summary(self, *_args):
@@ -764,14 +795,6 @@ class InventoryDialog(QDialog):
                                  if total else SYNC_BUTTON_TEXT)
             self.confirm.setEnabled(total > 0 or self.automatic_actions_enabled())
 
-    def _download_ui_busy(self, busy, text=""):
-        _set_enabled(self, ("table", "confirm", "row_actions", "solve_button",
-                            "recommend", "clear_selection"), not busy)
-        if busy:
-            self.summary.setText(text or "Verbindung zu tolino …")
-        else:
-            self._update_summary()
-
     def download_selected(self):
         row = self._selected_row()
         if row is not None:
@@ -806,8 +829,8 @@ class ProblemDialog(QDialog):
     """Dialog «Bücher prüfen»: Entscheidungen zum Vergleich.
 
     Zuordnungen werden sofort gespeichert; Hochladen, Buchangaben und
-    Löschungen starten erst mit «Änderungen synchronisieren». Downloads
-    starten sofort.
+    Löschungen starten erst mit «Änderungen synchronisieren». Herunterladen
+    startet sofort.
     """
 
     TITLE_TEXT = OPEN_POINTS_TEXT
@@ -828,10 +851,11 @@ class ProblemDialog(QDialog):
             parent_session = getattr(parent, "downloads", None)
             if parent_session is not None:
                 client_source = parent_session.source
+        layout = self._build_ui()
+        self._feedback = _Feedback(self, self.feedback)
         self.downloads = DownloadSession(
             self, client_source or ClientSource(client_factory),
-            self._download_ui_busy)
-        layout = self._build_ui()
+            self._feedback.busy)
         self._populate()
         self._build_footer(layout)
 
@@ -1222,12 +1246,8 @@ class ProblemDialog(QDialog):
 
     # --- Aktionen und Speichern ---------------------------------------
 
-    def _set_feedback(self, text):
-        self.feedback.setText(text)
-        self.feedback.setVisible(bool(text))
-
     def _show_feedback(self, feedback):
-        self._set_feedback(feedback)
+        self._feedback.show(feedback)
         self._populate()
         return True
 
@@ -1311,9 +1331,6 @@ class ProblemDialog(QDialog):
         """Zeile ohne passende tolino-Kopie als neue Kopie auswählen."""
         if not self._action_ready(row, "upload", ensure_pair=False): return False
         return self._show_feedback(fallback_upload_row(row))
-
-    def _download_ui_busy(self, busy, text=""):
-        self._set_feedback(text if busy else "")
 
     def download_copy(self, row):
         """Diese tolino-Kopie aus dem Dialog heraus als Datei speichern."""

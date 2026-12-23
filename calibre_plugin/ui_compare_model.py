@@ -178,7 +178,7 @@ def row_capabilities(row):
                        and row.get("has_preferred_format", True)),
         "metadata": bool(has_book and in_cloud and usable),
         "read": bool(in_cloud and usable and row["read"].known),
-        # Download ist auch für eine bereits vorgemerkte Kopie sinnvoll:
+        # Herunterladen ist auch für eine bereits vorgemerkte Kopie sinnvoll:
         # damit lässt sich die Datei vor dem Löschen noch retten.
         "download": in_cloud,
         "delete": bool(in_cloud and not ignored),
@@ -498,7 +498,7 @@ def _choice_predicate(key, enabled):
 
 # EINE Tabelle für Zeilenmenü, Sichtbarkeit und Ausführung. Die Auswahl-
 # einträge entstehen aus denselben Deskriptoren wie Spalten und Texte;
-# Download und Löschvormerkung ergänzen nur ihre eigenen Aktionen.
+# Herunterladen und Löschvormerkung ergänzen nur ihre eigenen Aktionen.
 ROW_ACTIONS = tuple(
     (spec.menu_labels[0 if enabled else 1], "set_column_for_marked_rows",
      (spec.key, enabled), _choice_predicate(spec.key, enabled))
