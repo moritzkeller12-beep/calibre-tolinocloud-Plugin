@@ -339,6 +339,9 @@ class ProblemSolverTests(UiCase):
         self.assertEqual("Anzeigen:", parent.filter_label.text())
         self.assertEqual("Technische Details",
                          parent.technical_toggle.text())
+        self.assertTrue(parent.confirm.isDefault())
+        self.assertFalse(parent.solve_button.autoDefault())
+        self.assertFalse(parent.row_actions.autoDefault())
         self.assertEqual("Änderungen synchronisieren (2)",
                          parent.confirm.text())
         changed_row = next(row for row in parent.rows if row["book_id"] == 1)

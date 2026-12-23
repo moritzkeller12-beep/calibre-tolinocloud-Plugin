@@ -438,6 +438,9 @@ class InventoryDialog(QDialog):
         self.solve_button.setToolTip('Zeigt offene Fälle: Bücher zuordnen, Unterschiede prüfen, doppelte oder weitere tolino-Kopien.')
         self.row_actions = QPushButton("Aktionen für ausgewählte Bücher …")
         self.row_actions.setToolTip('Wähle ganze Tabellenzeilen mit Strg-/Shift-Klick aus; Strg+A wählt alle Zeilen.')
+        for button in (self.recommend, self.clear_selection,
+                       self.solve_button, self.row_actions):
+            button.setAutoDefault(False)
         tools = QHBoxLayout()
         tools.addWidget(self.filter_label)
         tools.addWidget(self.group_filter)
@@ -492,6 +495,7 @@ class InventoryDialog(QDialog):
         self.confirm = QPushButton(SYNC_BUTTON_TEXT)
         self.confirm.setToolTip("Überträgt die ausgewählten Änderungen.")
         self.confirm.setMinimumHeight(36)
+        self.confirm.setDefault(True)
         scale_font(self.confirm, 1.05, bold=True)
         cancel = QPushButton("Schliessen")
         cancel.setToolTip(
@@ -927,7 +931,7 @@ class InventoryDialog(QDialog):
             solve.setText("%s (%d)" % (OPEN_POINTS_TEXT, open_points)
                           if open_points else OPEN_POINTS_TEXT)
             solve.setEnabled(open_points > 0)
-            scale_font(solve, bold=open_points > 0)
+            scale_font(solve, bold=False)
         if self.confirm is not None:
             self.confirm.setText("%s (%d)" % (SYNC_BUTTON_TEXT, total)
                                  if total else SYNC_BUTTON_TEXT)
@@ -1059,7 +1063,7 @@ def _classify_rows(rows, include_counts=False):
     an Zeilen oder Auswahl ruft die Funktion erneut auf.
     """
     rows = rows if isinstance(rows, (list, tuple)) else list(rows)
-    pairing, actions, tolino_rows = [], [], []
+    pairing, actions = [], []
     counts = None
     if include_counts:
         counts = {"uploads": 0, "metadata": 0, "read": 0,
@@ -1069,9 +1073,6 @@ def _classify_rows(rows, include_counts=False):
             pairing.append(row)
         elif _is_action_row(row):
             actions.append(row)
-        tolino_id = str(row.get("tolino_id") or "")
-        if tolino_id:
-            tolino_rows.append((row, tolino_id))
         if not include_counts:
             continue
         caps = row_capabilities(row)
@@ -1092,13 +1093,15 @@ def _classify_rows(rows, include_counts=False):
                for item in (row.get("candidate_ids") or ())}
     duplicate_members = {}
     titleless, tolino_only, orphans = [], [], []
-    for row, tolino_id in tolino_rows:
+    for row in rows:
+        tolino_id = str(row.get("tolino_id") or "")
         title = str(row.get("title") or "").strip()
-        if not title:
-            titleless.append(row)
-        elif not (row.get("book_id") is None and tolino_id in claimed):
-            key = str(row.get("normalized_title") or normalize_title(title))
-            duplicate_members.setdefault(key, []).append(row)
+        if tolino_id:
+            if not title:
+                titleless.append(row)
+            elif not (row.get("book_id") is None and tolino_id in claimed):
+                key = str(row.get("normalized_title") or normalize_title(title))
+                duplicate_members.setdefault(key, []).append(row)
         if row.get("book_id") is None:
             if row.get("status") == "only_tolino" and title:
                 tolino_only.append(row)
@@ -1180,6 +1183,7 @@ class ProblemDialog(QDialog):
         layout.addWidget(scroll, 1)
         buttons = QHBoxLayout()
         done = QPushButton("Zurück zum Vergleich")
+        done.setAutoDefault(False)
         done.setToolTip(
             "Schliesst dieses Fenster. Gespeicherte Zuordnungen bleiben "
             "erhalten; die Auswahl im Vergleichsfenster bleibt bestehen.")
