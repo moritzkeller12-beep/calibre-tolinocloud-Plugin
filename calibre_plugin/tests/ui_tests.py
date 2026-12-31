@@ -485,6 +485,82 @@ class InventoryDialogTests(UiCase):
             "Buchangaben für 1 von 2 ausgewählten Büchern ausgewählt; "
             "1 übersprungen.", mixed.action_feedback.text())
 
+    def test_direct_conflict_check_saves_pairing_before_upload_and_metadata(self):
+        from ..comparison import remember_manual_pair
+        from ..planning import plan_metadata_updates, plan_sync
+        book = {"uuid": UUID, "title": "Der Schwarm",
+                "authors": "Frank Schätzing", "isbn": "9780306406157",
+                "formats": ["EPUB"]}
+        metadata = {1: dict(book, ignored=False)}
+        cloud = {"tolino_id": "d1", "title": "Der Schwarm",
+                 "authors": "Andere Person", "isbn": "9780306406157"}
+        state, pairs = {}, []
+
+        def on_pair(book_uuid, book_id, tolino_id):
+            pairs.append((book_uuid, book_id, tolino_id))
+            return remember_manual_pair(state, book_uuid, book_id, tolino_id)
+
+        dialog = self.ui.dialogs.InventoryDialog(
+            compare_inventory(metadata, state, [cloud], ["EPUB"],
+                              read_ids=set()),
+            on_pair=on_pair)
+        row = dialog.rows[0]
+        self.assertEqual(("review", "conflict", "d1"),
+                         (row["status"], row["match_reason"], row["tolino_id"]))
+        self.assertEqual({}, state)
+        dialog.show()
+        click_cell(dialog.table, 0, dialog.ACTION_KEYS.index("upload"))
+        self.assertEqual([(UUID, 1, "d1")], pairs)
+        self.assertEqual(("changed", "action", True, False),
+                         (row["status"], row["group"], row["upload"],
+                          row["metadata"]))
+        self.assertEqual(["d1"],
+                         [job.old_id for job in plan_sync(
+                             metadata, state, ["EPUB"], [1])])
+        dialog.hide()
+
+        state, pairs = {}, []
+        dialog = self.ui.dialogs.InventoryDialog(
+            compare_inventory(metadata, state, [cloud], ["EPUB"],
+                              read_ids=set()),
+            on_pair=on_pair)
+        dialog.show()
+        click_cell(dialog.table, 0, dialog.ACTION_KEYS.index("metadata"))
+        self.assertEqual([(UUID, 1, "d1")], pairs)
+        row = dialog.rows[0]
+        self.assertEqual(("changed", "action", False, True),
+                         (row["status"], row["group"], row["upload"],
+                          row["metadata"]))
+        self.assertEqual("d1", state[UUID]["tolino_id"])
+        self.assertEqual(["d1"], [update.tolino_id for update in
+                         plan_metadata_updates(metadata, state, [], [1])])
+        dialog.hide()
+
+    def test_direct_conflict_check_rolls_back_when_pairing_fails(self):
+        from PyQt6.QtCore import Qt
+        book = {"uuid": UUID, "title": "Der Schwarm",
+                "authors": "Frank Schätzing", "isbn": "9780306406157",
+                "formats": ["EPUB"]}
+        cloud = {"tolino_id": "d1", "title": "Der Schwarm",
+                 "authors": "Andere Person", "isbn": "9780306406157"}
+        calls = []
+        dialog = self.ui.dialogs.InventoryDialog(
+            compare_inventory({1: book}, {}, [cloud], ["EPUB"],
+                              read_ids=set()),
+            on_pair=lambda *args: calls.append(args) or False)
+        dialog.show()
+        row = dialog.rows[0]
+        click_cell(dialog.table, 0, dialog.ACTION_KEYS.index("upload"))
+        self.assertEqual([(UUID, 1, "d1")], calls)
+        self.assertEqual(("review", "conflict", False, False),
+                         (row["status"], row["match_reason"], row["upload"],
+                          row["metadata"]))
+        item = dialog.table.item(0, dialog.ACTION_KEYS.index("upload"))
+        self.assertEqual(Qt.CheckState.Unchecked, item.checkState())
+        self.assertEqual("Nicht gespeichert",
+                         self.ui.dialogs.QMessageBox.calls[-1][2])
+        dialog.hide()
+
     def test_lazy_rows_keep_the_stored_read_choice(self):
         """Auch beim Nachfuellen ab Zeile 400 kippt Qt keine Auswahl.
 

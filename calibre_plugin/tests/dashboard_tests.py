@@ -9,7 +9,9 @@ import types
 from unittest.mock import patch
 
 from .. import config
-from ..library import TOLINO_PROGRESS_COLUMN, TOLINO_READ_COLUMN
+from ..identifiers import calibre_key
+from ..library import (TOLINO_PROGRESS_COLUMN, TOLINO_READ_COLUMN,
+                       library_scope)
 from ..run_context import RunContext
 from ..token_vault import TokenState
 from ._support import (UUID, CalibreDatabase, PreferencesCase,
@@ -185,6 +187,27 @@ class MirrorTests(OrchestrationCase):
         self.assertEqual(42,
                          database.api.values[(TOLINO_PROGRESS_COLUMN, 1)])
 
+    def test_fallback_key_with_title_in_uuid_field_reaches_the_column(self):
+        import copy
+        database = CalibreDatabase(
+            {TOLINO_READ_COLUMN: {"datatype": "bool"}}, books=[1],
+            dbpath="/tmp/bibliothek-mit-titel-im-uuid-feld")
+        database.api.values[("uuid", 1)] = "Der Schwarm"
+        key = calibre_key(1, library_scope(database))
+        state = {key: {"tolino_id": "d1", "calibre_id": 1,
+                       "reading": {"read": True}}}
+        config.save_book_state(database, "A", state, {})
+        copied = CalibreDatabase(
+            {TOLINO_READ_COLUMN: {"datatype": "bool"}},
+            dbpath=database.dbpath, books=[1])
+        copied.api.prefs = copy.deepcopy(database.api.prefs)
+        copied.api.values[("uuid", 1)] = "Der Schwarm"
+        self.assertEqual(state, config.load_book_state(copied, "A"))
+        dashboard = self.dashboard(self.worker(), copied)
+        self.assertEqual(1, self.ui.sync_results.mirror_account_reading(
+            dashboard, "A"))
+        self.assertIs(True, copied.api.values[(TOLINO_READ_COLUMN, 1)])
+
     def test_removed_id_column_is_never_written(self):
         database = CalibreDatabase(
             {"#tolino_id": {"datatype": "text"}}, books=[1])
@@ -268,7 +291,7 @@ class SettingsSaveTests(OrchestrationCase):
         dashboard._save_visible_account = self.method(
             "_save_visible_account")(dashboard)
         break_settings(self)
-        with patch.object(self.ui.dashboard, "error_dialog"):
+        with patch.object(self.ui.accounts, "error_dialog"):
             self.assertFalse(dashboard.switch_account("B"))
         self.assertEqual("A", dashboard.account_name)
         # Die Auswahl geht zurueck, ohne die Felder neu zu laden.
@@ -291,7 +314,7 @@ class SettingsSaveTests(OrchestrationCase):
             login_thread=types.SimpleNamespace(isRunning=lambda: True),
             account_select=combo, account_quick=None,
             load_values=fail_load)
-        with patch.object(self.ui.dashboard, "log_warning") as warning:
+        with patch.object(self.ui.accounts, "log_warning") as warning:
             self.assertFalse(dashboard.switch_account("B"))
         self.assertEqual("A", dashboard.account_name)
         self.assertEqual([True], loaded)
@@ -314,7 +337,7 @@ class SettingsSaveTests(OrchestrationCase):
             account_select=combo, account_quick=None,
             load_values=lambda: (_ for _ in ()).throw(
                 RuntimeError("Anzeige nicht verfügbar")))
-        with patch.object(self.ui.dashboard, "log_warning") as warning:
+        with patch.object(self.ui.accounts, "log_warning") as warning:
             self.assertFalse(dashboard.switch_account("B"))
         self.assertEqual("A", dashboard.account_name)
         self.assertEqual(([True], 1), (combo.signals, combo.index))
@@ -331,23 +354,23 @@ class SettingsSaveTests(OrchestrationCase):
             load_values=lambda: None)
         # Ein abgebrochener Namensdialog legt kein Konto an und darf keinen
         # Rückfall für ein späteres Entfernen hinterlassen.
-        with patch.object(self.ui.dashboard, "QInputDialog",
+        with patch.object(self.ui.accounts, "QInputDialog",
                           types.SimpleNamespace(
                               getText=lambda *_args: ("", False))):
             dashboard.new_account()
         self.assertEqual("", dashboard._account_before_new)
         # Ein angelegtes Konto braucht den Rückfall für ein sofortiges
         # Entfernen; er bleibt deshalb nach dem Anlegen stehen.
-        with patch.object(self.ui.dashboard, "QInputDialog",
+        with patch.object(self.ui.accounts, "QInputDialog",
                           types.SimpleNamespace(
                               getText=lambda *_args: ("B", True))), \
-             patch.object(self.ui.dashboard, "save_account",
+             patch.object(self.ui.accounts, "save_account",
                           return_value=True):
             dashboard.new_account()
         self.assertEqual("A", dashboard._account_before_new)
         # Der nächste bewusste Wechsel beendet den Rückfall.
         dashboard.account_names = ["A", "B"]
-        with patch.object(self.ui.dashboard, "set_active_account",
+        with patch.object(self.ui.accounts, "set_active_account",
                           return_value=True):
             self.assertTrue(dashboard.switch_account("B"))
         self.assertEqual("", dashboard._account_before_new)
@@ -360,6 +383,25 @@ class SettingsSaveTests(OrchestrationCase):
                      "_restore_account_choice", "logout"):
             setattr(dashboard, name, self.method(name)(dashboard))
         return dashboard
+
+
+class RemoveAccountTests(OrchestrationCase):
+
+    def test_remove_account_cleans_the_library_state_by_account_id(self):
+        config.save_account("A", {"refresh_token": "tok-A"}, active="A")
+        config.save_account("B", {"refresh_token": "tok-B"})
+        database = CalibreDatabase()
+        old_key = config.account_state_key("A")
+        config.save_book_state(database, "A", {"b1": {"tolino_id": "d1"}}, {})
+        dashboard = dashboard_stub(
+            account_names=["A", "B"], account_name="A",
+            gui=types.SimpleNamespace(current_db=database),
+            load_values=lambda: None)
+        dashboard._account_before_new = ""
+        with patch.object(self.ui.accounts, "_ask", return_value=True):
+            self.method("remove_account")(dashboard)()
+        self.assertNotIn("A", [item["name"] for item in config.settings()["accounts"]])
+        self.assertNotIn(old_key, config.read_book_states(database))
 
 
 class LoginFlowTests(OrchestrationCase):

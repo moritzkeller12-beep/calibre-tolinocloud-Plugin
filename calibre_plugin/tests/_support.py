@@ -30,16 +30,18 @@ JSON_HEADERS = {"Content-Type": "application/json"}
 # Logikmodule bleiben dieselbe Instanz.
 _UI_MODULES = (
     "calibre_plugin.ui", "calibre_plugin.ui_common",
-    "calibre_plugin.ui_dialogs", "calibre_plugin.ui_downloads",
+    "calibre_plugin.ui_dialog_parts", "calibre_plugin.ui_dialogs",
+    "calibre_plugin.ui_problem_dialog", "calibre_plugin.ui_downloads",
     "calibre_plugin.ui_compare_model", "calibre_plugin.planning",
     "calibre_plugin.cdp_transport", "calibre_plugin.ui_workers",
     "calibre_plugin.ui_auth_workers", "calibre_plugin.ui_token_display",
-    "calibre_plugin.ui_dashboard",
+    "calibre_plugin.ui_dashboard_accounts", "calibre_plugin.ui_dashboard",
     "calibre_plugin.ui_dashboard_parts", "calibre_plugin.sync_results",
 )
 _DIALOG_MODULES = (
     "calibre_plugin.ui_common", "calibre_plugin.ui_downloads",
-    "calibre_plugin.ui_compare_model", "calibre_plugin.ui_dialogs",
+    "calibre_plugin.ui_compare_model", "calibre_plugin.ui_dialog_parts",
+    "calibre_plugin.ui_dialogs", "calibre_plugin.ui_problem_dialog",
 )
 
 
@@ -185,6 +187,7 @@ def ui_module_for(test_case, qt_stub):
     # not re-export them or import them eagerly.
     for name, module_name in (("common", "ui_common"),
                               ("dashboard", "ui_dashboard"),
+                              ("accounts", "ui_dashboard_accounts"),
                               ("dialogs", "ui_dialogs"),
                               ("downloads", "ui_downloads"),
                               ("model", "ui_compare_model"),

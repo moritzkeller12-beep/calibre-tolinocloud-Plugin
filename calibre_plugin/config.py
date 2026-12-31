@@ -1,9 +1,12 @@
 """Persistent settings and account state for tolino Cloud Sync."""
 import contextlib
+import copy
+import hashlib
 import json
 import os
 import threading
 import time
+import uuid
 
 from calibre.utils.config import JSONConfig
 
@@ -26,7 +29,11 @@ DEFAULT_ACCOUNT = {
     "refresh_checked_at": 0,
     "access_token": "",
     "access_expires_at": 0,
+    "account_id": "",
 }
+# Konten aus Versionen ohne Konto-ID behalten einen aus dem Namen abgeleiteten
+# stabilen Schluessel, damit ihr Bibliotheksstand einmalig umziehen kann.
+LEGACY_ACCOUNT_ID_PREFIX = "legacy-"
 # Eine Quelle fuer Schluessel und Reihenfolge: kein zweiter Driftpunkt.
 ACCOUNT_KEYS = tuple(key for key in DEFAULT_ACCOUNT if key != "name")
 _SETTINGS_LOCK = threading.RLock()
@@ -199,7 +206,24 @@ def _account(value, fallback_name=DEFAULT_ACCOUNT_NAME):
     result = dict(DEFAULT_ACCOUNT)
     result.update({key: source[key] for key in ACCOUNT_KEYS if key in source})
     result["name"] = str(source.get("name") or fallback_name).strip() or fallback_name
+    # Aeltere Versionen speicherten den Buchzustand global. Er bleibt bis zur
+    # einmaligen Uebernahme in die Bibliothek erhalten.
+    if "state" in source:
+        result["state"] = copy.deepcopy(load_state(source.get("state")))
     return result
+
+
+def _legacy_account_id(name):
+    """Stabiler Schluessel fuer Konten aus Versionen ohne Konto-ID."""
+    digest = hashlib.sha256(
+        ("tolino-account:" + str(name)).encode("utf-8")).hexdigest()[:16]
+    return LEGACY_ACCOUNT_ID_PREFIX + digest
+
+
+def _state_key(name, source):
+    if source is None: return ""
+    account_id = str(source.get("account_id") or "").strip()
+    return account_id or _legacy_account_id(name)
 
 
 def _named_accounts(raw):
@@ -304,7 +328,10 @@ def _write_account(name, values, *, active=_UNSET, preferred_formats=None,
             if not (create or (allow_virtual_default and not records
                                and name == DEFAULT_ACCOUNT_NAME)):
                 return False
-            records.append(_account(dict(values, name=name), name))
+            created = _account(dict(values, name=name), name)
+            if not str(created.get("account_id") or "").strip():
+                created["account_id"] = uuid.uuid4().hex
+            records.append(created)
         else:
             record = dict(records[index])
             old_token = str(record.get("refresh_token") or "").strip()
@@ -316,6 +343,10 @@ def _write_account(name, values, *, active=_UNSET, preferred_formats=None,
                                "refresh_anchor_basis": "token",
                                "refresh_checked_at": 0})
             record.update({key: values[key] for key in ACCOUNT_KEYS if key in values})
+            if 'state' in values:
+                record['state'] = values['state']
+            if not str(record.get("account_id") or "").strip():
+                record["account_id"] = _legacy_account_id(name)
             records[index] = _account(record, name)
         changes = {"accounts": records}
         if active is not _UNSET:
@@ -404,11 +435,85 @@ def _merge_state(stored, base, state):
     return merged
 
 
+def _legacy_state(account_name):
+    """Alter Buchzustand aus den globalen Einstellungen (nur fuer den Umzug)."""
+    with _SETTINGS_LOCK:
+        if not _reload(): return {}
+        source = _account_record(account_name)
+        if source is None: return {}
+        return copy.deepcopy(load_state(source.get("state")))
+
+
+def _forget_legacy_state(account_name):
+    """Den alten Buchzustand aus den globalen Einstellungen entfernen."""
+    with settings_write_lock():
+        if not _reload(): return False
+        raw = PREFERENCES.get("accounts", None)
+        records = list(raw) if isinstance(raw, list) else []
+        named = list(_named_accounts(records))
+        changed = False
+        for index, (stored, source) in enumerate(named):
+            if stored != account_name or not isinstance(source, dict):
+                continue
+            if "state" not in source:
+                return True
+            record = dict(source)
+            record.pop("state", None)
+            records[index] = _account(record, account_name)
+            changed = True
+        if not changed: return True
+        PREFERENCES.update({"accounts": records})
+        return _commit()
+
+
+def account_state_key(account_name):
+    """Stabile Konto-ID, unter der der Buchzustand in der Bibliothek liegt."""
+    name = str(account_name or "").strip()
+    if not name: return ""
+    with _SETTINGS_LOCK:
+        _reload()
+        source = _account_record(name)
+    return _state_key(name, source)
+
+
 def load_book_state(database, account_name):
-    """Buchzustand eines Kontos aus der Calibre-Bibliothek laden."""
+    """Buchzustand eines Kontos aus der Calibre-Bibliothek laden.
+
+    Liegt dort noch kein Eintrag vor, wird ein alter Stand aus den globalen
+    Einstellungen einmalig in die Bibliothek kopiert und erst nach
+    erfolgreichem Schreiben dort entfernt. Ein Stand, der in einer alten
+    Bibliothek noch unter dem Kontonamen liegt, wandert einmalig zur
+    Konto-ID; neue Konten erben ihn nicht.
+    """
     name = str(account_name or "").strip()
     if not name: return {}
-    return read_book_states(database).get(name) or {}
+    key = account_state_key(name)
+    if not key: return {}
+    states = read_book_states(database)
+    stored = states.get(key)
+    if (stored is None and key != name and name in states
+            and key.startswith(LEGACY_ACCOUNT_ID_PREFIX)):
+        migrated = dict(states)
+        migrated[key] = migrated.pop(name)
+        if not write_book_states(database, migrated):
+            raise OSError(
+                "Der bisherige Sync-Stand konnte nicht in der "
+                "Calibre-Bibliothek auf die Konto-ID umgeschrieben werden.")
+        states = migrated
+        stored = states.get(key)
+    legacy = _legacy_state(name)
+    if stored:
+        if legacy:
+            _forget_legacy_state(name)
+        return copy.deepcopy(stored)
+    if not legacy:
+        return {}
+    if not save_book_state(database, name, legacy, {}):
+        raise OSError(
+            "Der bisherige Sync-Stand konnte nicht in die Calibre-Bibliothek "
+            "übernommen werden.")
+    _forget_legacy_state(name)
+    return copy.deepcopy(legacy)
 
 
 def save_book_state(database, account_name, state, base):
@@ -422,34 +527,41 @@ def save_book_state(database, account_name, state, base):
     if not name or not isinstance(state, dict): return False
     with _SETTINGS_LOCK:
         if not _reload(): return False
+        source = _account_record(name)
         exists = any(stored == name for stored, _source in _named_accounts(
             PREFERENCES.get("accounts", None)))
-    if not exists: return False
+        key = _state_key(name, source) if exists else ""
+    if not exists or not key: return False
     try:
         states = read_book_states(database)
-        stored = states.get(name)
+        stored = states.get(key)
         current = stored if isinstance(stored, dict) else {}
         merged = _merge_state(current, base if isinstance(base, dict) else {}, state)
-        if merged == current and (name in states or not merged):
+        if merged == current and (key in states or not merged):
             # Nichts geändert: kein Schreibvorgang in die Bibliothek.
             return True
         if merged:
-            states[name] = merged
+            states[key] = merged
         else:
-            states.pop(name, None)
+            states.pop(key, None)
         return write_book_states(database, states)
     except Exception:
         return False
 
 
-def forget_book_state(database, account_name):
+def forget_book_state(database, account_name, key=None):
     """Buchzustand eines entfernten Kontos aus der Bibliothek löschen."""
     name = str(account_name or "").strip()
     if not name: return False
+    state_key = str(key or "").strip() or account_state_key(name)
     try:
         states = read_book_states(database)
-        if name not in states: return True
-        states.pop(name, None)
+        changed = False
+        for candidate in {state_key, name} - {""}:
+            if candidate in states:
+                states.pop(candidate, None)
+                changed = True
+        if not changed: return True
         return write_book_states(database, states)
     except Exception:
         return False
@@ -470,7 +582,8 @@ def account_tokens(account_name):
     with _SETTINGS_LOCK:
         _reload()
         source = _account_record(account_name) or {}
-    return {key: source.get(key, DEFAULT_ACCOUNT[key]) for key in ACCOUNT_KEYS}
+    return {key: source.get(key, DEFAULT_ACCOUNT[key]) for key in ACCOUNT_KEYS
+            if key != 'state'}
 
 
 def account_by_name(name):
@@ -479,7 +592,10 @@ def account_by_name(name):
         _reload()
         source = _account_record(name)
     if source is None: return {}
-    return _account(dict(source, name=name), name)
+    account = _account(dict(source, name=name), name)
+    # Der alte globale Buchzustand wird nur noch fuer den Umzug gelesen.
+    account.pop("state", None)
+    return account
 
 
 def _update_account(name, values, allow_virtual_default=True):
