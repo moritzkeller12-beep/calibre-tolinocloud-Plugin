@@ -1,5 +1,6 @@
 """Hauptfenster, Einstellungen und der sichtbare Sync-Ablauf."""
 import copy
+import time
 
 from qt.core import QDialog, QInputDialog, QThread, Qt
 from .ui_common import (CANCEL_MESSAGE, COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP,
@@ -7,7 +8,7 @@ from .ui_common import (CANCEL_MESSAGE, COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP,
                         LOGIN_NEXT_STEP, _active_work_thread, _apply_busy,
                         _stop_thread, gui_guard, start_call, start_worker)
 from calibre.gui2 import error_dialog, info_dialog
-from .token_vault import TOKEN_VAULT
+from .token_vault import TOKEN_VAULT, refresh_schedule
 from .config import (PREFERRED_FORMATS, account_summary,
                      forget_book_state, load_book_state,
                      remove_account as remove_saved_account,
@@ -35,6 +36,14 @@ from .ui_workers import LocalMetadataWorker, PrepareWorker, SyncWorker
 
 # Statuszeile nach einem abgelehnten Zugang (A01/B01/B02).
 NEEDS_LOGIN_STATUS = "Anmeldung abgelehnt – bitte neu anmelden."
+
+
+def _format_moment(timestamp):
+    """Zeitpunkt in der lokalen Zeitzone fuer die Anzeige formatieren."""
+    try:
+        return time.strftime('%d.%m.%Y, %H:%M', time.localtime(timestamp))
+    except (OverflowError, OSError, ValueError):
+        return "unbekannt"
 
 
 def _state_save_callback(database, context, state, remember):
@@ -350,7 +359,39 @@ class SyncDashboard(DashboardParts, QDialog):
         self.progress.setVisible(running)
         self.progress_label.setVisible(running)
         self._apply_button_state(running, logged_in)
+        self._update_token_info()
         self._fit_texts()
+
+    def _update_token_info(self):
+        """Ablauf des Refresh-Tokens und nächste Erneuerung anzeigen."""
+        label = getattr(self, "token_info", None)
+        if label is None:
+            return
+        if not self.account_name or not self._stored_refresh():
+            label.setText("")
+            label.setVisible(False)
+            return
+        now = time.time()
+        expires_at, renew_at, _due = refresh_schedule(self.account_name, now=now)
+        expired = expires_at is not None and expires_at <= now
+        if expires_at is None:
+            expiry = "unbekannt"
+        else:
+            expiry = _format_moment(expires_at)
+            if expired:
+                expiry += " (abgelaufen)"
+        if renew_at is None:
+            renewal = "nicht planbar (Laufzeit unbekannt)"
+        elif expired:
+            renewal = "nicht mehr möglich (Refresh-Token abgelaufen)"
+        elif renew_at <= now:
+            renewal = "jetzt fällig"
+        else:
+            renewal = _format_moment(renew_at)
+        label.setText(
+            "Ablauf des Refresh-Tokens: %s\n"
+            "Nächste geplante Erneuerung: %s" % (expiry, renewal))
+        label.setVisible(True)
 
     def _fit_texts(self):
         """Wortumbruch-Höhe für Status und Fortschritt setzen.
@@ -359,7 +400,10 @@ class SyncDashboard(DashboardParts, QDialog):
         Fensterhöhe mit; ohne diese Mindesthöhe werden beide Zeilen
         abgeschnitten. Die Breite des Fensters bleibt unverändert.
         """
-        for label in (self.status, self.progress_label):
+        for label in (self.status, getattr(self, "token_info", None),
+                      self.progress_label):
+            if label is None:
+                continue
             if label.isVisible() and label.width() > 0:
                 label.setMinimumHeight(max(
                     label.fontMetrics().height(),

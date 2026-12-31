@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 from .. import config
 from ..errors import TolinoAuthError
 from ..token_vault import (REFRESH_MARGIN_FRACTION, REFRESH_MARGIN_MIN,
-                           TOKEN_VAULT, check_stored_login,
+                           TOKEN_VAULT, check_stored_login, refresh_schedule,
                            start_token_keepalive, stop_token_keepalive)
 from ._support import (JSON_HEADERS, LocalHTTP, PreferencesCase,
                        break_settings, local_tolino_endpoints)
@@ -174,6 +174,23 @@ class KeepaliveTests(VaultCase):
         margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
         self.assertAlmostEqual(lifetime - age - margin,
                                TOKEN_VAULT.due_in("A"), delta=5)
+
+    def test_refresh_schedule_reports_expiry_and_planned_renewal(self):
+        now = time.time()
+        lifetime, age = 3600, 100
+        refresh = refresh_jwt(int(now) - age, lifetime)
+        config.save_account("A", {"refresh_token": "start"})
+        config.save_credentials("A", refresh, "hw",
+                                access_token="acc", access_expires_at=now - 60)
+        margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
+        expires_at, renew_at, due = refresh_schedule("A", now=now)
+        self.assertEqual(int(now) - age + lifetime, expires_at)
+        self.assertEqual(int(now) - age + lifetime - margin, renew_at)
+        self.assertAlmostEqual(renew_at - now, due, delta=1)
+
+    def test_refresh_schedule_marks_unknown_lifetime(self):
+        config.save_account("A", {"refresh_token": "opaque"})
+        self.assertEqual((None, None, None), refresh_schedule("A"))
 
     def test_a_due_refresh_token_is_rotated(self):
         now = time.time()

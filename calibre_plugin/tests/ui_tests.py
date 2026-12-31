@@ -267,6 +267,73 @@ class DashboardLayoutTests(UiCase):
         dashboard.thread = None
         dashboard.close()
 
+    def test_dashboard_shows_refresh_expiry_and_next_renewal(self):
+        class Dashboard(self.ui.dashboard.SyncDashboard):
+            def load_values(self):
+                pass
+
+            def check_update(self):
+                pass
+
+        dashboard = Dashboard(None)
+        self.addCleanup(dashboard.deleteLater)
+        dashboard.account_name = "A"
+        now = time.time()
+        expires_at, renew_at = now + 3600, now + 2400
+        with patch.object(self.ui.dashboard, "account_summary",
+                          return_value={"name": "A",
+                                        "refresh_token": "tok"}), \
+             patch.object(self.ui.dashboard, "refresh_schedule",
+                          return_value=(expires_at, renew_at, 2400.0)):
+            dashboard.update_status()
+        text = dashboard.token_info.text()
+        self.assertFalse(dashboard.token_info.isHidden())
+        self.assertIn("Ablauf des Refresh-Tokens: "
+                      + self.ui.dashboard._format_moment(expires_at), text)
+        self.assertIn("Nächste geplante Erneuerung: "
+                      + self.ui.dashboard._format_moment(renew_at), text)
+        dashboard.close()
+
+    def test_dashboard_marks_unknown_token_lifetime(self):
+        class Dashboard(self.ui.dashboard.SyncDashboard):
+            def load_values(self):
+                pass
+
+            def check_update(self):
+                pass
+
+        dashboard = Dashboard(None)
+        self.addCleanup(dashboard.deleteLater)
+        dashboard.account_name = "A"
+        with patch.object(self.ui.dashboard, "account_summary",
+                          return_value={"name": "A",
+                                        "refresh_token": "tok"}), \
+             patch.object(self.ui.dashboard, "refresh_schedule",
+                          return_value=(None, None, None)):
+            dashboard.update_status()
+        text = dashboard.token_info.text()
+        self.assertFalse(dashboard.token_info.isHidden())
+        self.assertIn("Ablauf des Refresh-Tokens: unbekannt", text)
+        self.assertIn("Nächste geplante Erneuerung: nicht planbar", text)
+        dashboard.close()
+
+    def test_dashboard_hides_token_times_without_login(self):
+        class Dashboard(self.ui.dashboard.SyncDashboard):
+            def load_values(self):
+                pass
+
+            def check_update(self):
+                pass
+
+        dashboard = Dashboard(None)
+        self.addCleanup(dashboard.deleteLater)
+        with patch.object(self.ui.dashboard, "account_summary",
+                          return_value={"name": "A", "refresh_token": ""}):
+            dashboard.update_status()
+        self.assertTrue(dashboard.token_info.isHidden())
+        self.assertEqual("", dashboard.token_info.text())
+        dashboard.close()
+
     def test_dashboard_primary_action_and_settings_groups(self):
         class Dashboard(self.ui.dashboard.SyncDashboard):
             def load_values(self):

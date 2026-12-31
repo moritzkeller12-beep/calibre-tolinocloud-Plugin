@@ -13,7 +13,7 @@ from .config import (account_secrets, account_tokens,
                      save_hardware_id, save_refresh_token, settings,
                      settings_writable, token_rotation_lock)
 from .errors import SETTINGS_WRITE_DETAIL
-from .jwt import lifetime_seconds
+from .jwt import expires_at as token_expires_at, lifetime_seconds
 from .tolino import (BUSY_MESSAGE, RELOGIN, TolinoAuthError, TolinoClient,
                      TolinoError, log_info, log_warning,
                      normalize_refresh_token, sanitize_error)
@@ -34,6 +34,28 @@ def _seconds(value):
         return max(0.0, float(value or 0))
     except (TypeError, ValueError):
         return 0.0
+
+
+def refresh_schedule(account_name, now=None):
+    """Ablauf und geplante Erneuerung des Refresh-Tokens als Unix-Zeiten.
+
+    Rückgabe ``(expires_at, renew_at, due_in)``. ``expires_at`` ist
+    ``exp`` aus dem Token, ``renew_at`` der aus Laufzeit und Rotationszeit
+    geplante Tausch (20 % Vorlauf). ``None`` heisst unbekannt.
+    """
+    now = time.time() if now is None else now
+    values = account_tokens(account_name)
+    token = normalize_refresh_token(values.get("refresh_token"))
+    if not token: return None, None, None
+    expires = token_expires_at(token)
+    lifetime = lifetime_seconds(token)
+    rotated = _seconds(values.get("refresh_rotated_at"))
+    renew_at = None
+    if lifetime and rotated:
+        margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
+        renew_at = rotated + lifetime - margin
+    due = None if renew_at is None else max(0.0, renew_at - now)
+    return expires, renew_at, due
 
 
 def _require_savable_rotation():
@@ -166,13 +188,7 @@ class TokenVault:
         (aus ``exp-iat``, also unabhaengig von der lokalen Uhr). Der
         Access-Token ist Wegwerfware und wird erst bei Bedarf getauscht.
         """
-        values = account_tokens(account_name)
-        if not normalize_refresh_token(values.get("refresh_token")): return None
-        lifetime = lifetime_seconds(values["refresh_token"])
-        rotated = _seconds(values.get("refresh_rotated_at"))
-        if not lifetime or not rotated: return None
-        margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
-        return max(0.0, rotated + lifetime - margin - time.time())
+        return refresh_schedule(account_name)[2]
 
     def next_delay(self, default):
         """Wartezeit bis zur naechsten Runde (5 min bis ``default``)."""
