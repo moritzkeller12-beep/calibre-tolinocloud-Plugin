@@ -60,15 +60,11 @@ def refresh_token_state(account_name, now=None):
     """Ablauf, geplante Erneuerung und Fälligkeit des Refresh-Tokens.
 
     Ein Lesezugriff liefert den Zustand für Status, Anzeige und Keep-alive.
-    Fehlt bei älteren Konten der Rotationsstempel, dient ``iat`` aus dem
-    Token als Ausgangszeit. ``None`` heisst unbekannt.
+    ``None`` heisst unbekannt.
 
     Der Anker ist explizit: ``refresh_anchor_basis='local'`` nutzt den
     lokalen Empfangszeitpunkt fuer frische Antworten, ``'token'`` die
-    Token-Zeiten fuer manuelle Eingaben. Alte Konten ohne Basis nutzen
-    ``refresh_rotated_at`` oder ``iat``; ein roh abgelaufener Legacy-Wert
-    ohne Anker wird nicht hart gesperrt, sondern als ``needs_check``
-    markiert.
+    Token-Zeiten fuer manuelle Eingaben und Konten ohne lokalen Anker.
     """
     now = time.time() if now is None else now
     values = account_tokens(account_name)
@@ -78,9 +74,8 @@ def refresh_token_state(account_name, now=None):
     lifetime = lifetime_seconds(token)
     claim_expiry = token_expires_at(token)
     issued = token_issued_at(token) or 0.0
-    basis = str(values.get("refresh_anchor_basis") or "")
+    basis = str(values.get("refresh_anchor_basis") or "token")
     anchor = _seconds(values.get("refresh_anchor_at"))
-    rotated = _seconds(values.get("refresh_rotated_at"))
     checked = _seconds(values.get("refresh_checked_at"))
     expires = None
     needs_check = False
@@ -92,24 +87,12 @@ def refresh_token_state(account_name, now=None):
         else:
             needs_check = not checked
         renew_at = _renew_time(anchor, lifetime)
-    elif basis == "token":
-        anchor = anchor or issued
+    else:
         if claim_expiry is not None:
             expires = claim_expiry
-        elif lifetime and anchor:
-            expires = anchor + lifetime
-        renew_at = _renew_time(anchor, lifetime)
-    else:
-        anchor = rotated or issued
-        ambiguous = (not rotated and claim_expiry is not None
-                     and claim_expiry <= now)
-        if ambiguous:
-            needs_check = not checked
-        elif claim_expiry is not None:
-            expires = claim_expiry
-        elif lifetime and anchor:
-            expires = anchor + lifetime
-        renew_at = None if needs_check else _renew_time(anchor, lifetime)
+        elif lifetime and issued:
+            expires = issued + lifetime
+        renew_at = _renew_time(issued, lifetime)
     expired = expires is not None and expires <= now
     if expired:
         due = 0.0
@@ -250,8 +233,8 @@ class TokenVault:
 
         Nur die Laufzeit des Refresh-Tokens zaehlt: ein Fuenftel Vorlauf.
         Frische Antworten nutzen den lokalen Empfangszeitpunkt als Anker,
-        manuelle und alte Konten die Token-Zeiten. Der Access-Token ist
-        Wegwerfware und wird erst bei Bedarf getauscht.
+        manuelle Konten die Token-Zeiten. Der Access-Token ist Wegwerfware
+        und wird erst bei Bedarf getauscht.
         """
         return refresh_token_state(account_name).due_in
 

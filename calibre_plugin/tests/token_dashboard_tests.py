@@ -5,7 +5,7 @@ from unittest.mock import patch
 from .. import config
 from ..token_status import CHECK_STATUS, format_moment
 from ..tolino import BUSY_MESSAGE
-from ._support import UiCase, make_dashboard, refresh_jwt
+from ._support import UiCase, exp_only_jwt, make_dashboard, refresh_jwt
 
 
 class DashboardTokenInfoTests(UiCase):
@@ -15,16 +15,11 @@ class DashboardTokenInfoTests(UiCase):
         dashboard.account_name = "A"
         return dashboard
 
-    def store_token(self, refresh, rotated_at=None):
+    def store_token(self, refresh):
         config.save_account("A", {"refresh_token": "start"})
         config.save_manual_credentials(
             "A", refresh, "hw", access_token="acc",
             access_expires_at=time.time() - 60)
-        if rotated_at is not None:
-            config.save_account("A", {
-                "refresh_rotated_at": 0,
-                "refresh_anchor_basis": "token",
-                "refresh_anchor_at": rotated_at})
 
     def assert_expired(self, dashboard):
         self.assertEqual("Anmeldung abgelaufen – bitte neu anmelden.",
@@ -48,8 +43,7 @@ class DashboardTokenInfoTests(UiCase):
     def test_dashboard_shows_expiry_and_planned_renewal_from_config(self):
         now = time.time()
         lifetime, age = 3600, 2800
-        self.store_token(refresh_jwt(int(now) - age, lifetime),
-                         rotated_at=int(now) - age)
+        self.store_token(refresh_jwt(int(now) - age, lifetime))
         margin = max(120, int(lifetime * 0.2))
         expires_at = int(now) - age + lifetime
         renew_at = expires_at - margin
@@ -74,8 +68,7 @@ class DashboardTokenInfoTests(UiCase):
     def test_distant_expiry_has_no_warning(self):
         now = time.time()
         lifetime, age = 30 * 86400, 100
-        self.store_token(refresh_jwt(int(now) - age, lifetime),
-                         rotated_at=int(now) - age)
+        self.store_token(refresh_jwt(int(now) - age, lifetime))
         dashboard = self.dashboard()
         dashboard.update_status()
         text = dashboard.token_info.text()
@@ -86,8 +79,9 @@ class DashboardTokenInfoTests(UiCase):
 
     def test_needs_check_status_resolves_after_successful_check(self):
         now = time.time()
-        config.save_account("A", {
-            "refresh_token": refresh_jwt(int(now) - 7200, 3600)})
+        config.save_account("A", {"refresh_token": "start"})
+        config.save_login_credentials(
+            "A", exp_only_jwt(int(now) - 3600), "hw")
         dashboard = self.dashboard()
         dashboard.update_status()
         self.assertEqual(CHECK_STATUS, dashboard.status.text())
@@ -100,8 +94,9 @@ class DashboardTokenInfoTests(UiCase):
 
     def test_failed_save_of_check_confirmation_is_visible_and_kept(self):
         now = time.time()
-        config.save_account("A", {
-            "refresh_token": refresh_jwt(int(now) - 7200, 3600)})
+        config.save_account("A", {"refresh_token": "start"})
+        config.save_login_credentials(
+            "A", exp_only_jwt(int(now) - 3600), "hw")
         dashboard = self.dashboard()
         dashboard.update_status()
         self.assertEqual(CHECK_STATUS, dashboard.status.text())
@@ -117,8 +112,7 @@ class DashboardTokenInfoTests(UiCase):
 
     def test_expired_refresh_token_disables_compare_and_asks_for_login(self):
         now = time.time()
-        self.store_token(refresh_jwt(int(now) - 7200, 3600),
-                         rotated_at=int(now) - 7200)
+        self.store_token(refresh_jwt(int(now) - 7200, 3600))
         dashboard = self.dashboard()
         dashboard.update_status()
         self.assert_expired(dashboard)
@@ -131,8 +125,7 @@ class DashboardTokenInfoTests(UiCase):
         lifetime = 3600
         margin = max(120, int(lifetime * 0.2))
         rotated = int(now) - (lifetime - margin + 10)
-        self.store_token(refresh_jwt(rotated, lifetime),
-                         rotated_at=rotated)
+        self.store_token(refresh_jwt(rotated, lifetime))
         dashboard = self.dashboard()
         dashboard.update_status()
         self.assertEqual("Angemeldet.", dashboard.status.text())
@@ -142,7 +135,7 @@ class DashboardTokenInfoTests(UiCase):
         self.assertIn("(läuft bald ab)", text)
         dashboard.close()
 
-    def test_legacy_account_without_rotation_stamp_gets_a_plan(self):
+    def test_token_without_anchor_gets_a_plan(self):
         now = time.time()
         lifetime, age = 3600, 100
         config.save_account("A", {
@@ -181,7 +174,7 @@ class DashboardTokenInfoTests(UiCase):
     def test_dashboard_refreshes_schedule_after_rotation_and_clear(self):
         now = time.time()
         first_token = refresh_jwt(int(now) - 100, 3600)
-        self.store_token(first_token, rotated_at=int(now) - 100)
+        self.store_token(first_token)
         dashboard = self.dashboard()
         dashboard.update_status()
         first_text = dashboard.token_info.text()
@@ -189,10 +182,6 @@ class DashboardTokenInfoTests(UiCase):
         config.save_manual_credentials(
             "A", second_token, "hw", access_token="acc",
             access_expires_at=now + 3600)
-        config.save_account("A", {
-            "refresh_rotated_at": 0,
-            "refresh_anchor_basis": "token",
-            "refresh_anchor_at": int(now) - 100})
         dashboard._refresh_token_display()
         second_text = dashboard.token_info.text()
         self.assertNotEqual(first_text, second_text)
@@ -208,13 +197,11 @@ class DashboardTokenInfoTests(UiCase):
 
     def test_showing_dashboard_refreshes_expired_state(self):
         now = time.time()
-        self.store_token(refresh_jwt(int(now) - 100, 3600),
-                         rotated_at=int(now) - 100)
+        self.store_token(refresh_jwt(int(now) - 100, 3600))
         dashboard = self.dashboard()
         dashboard.update_status()
         self.assertEqual("Angemeldet.", dashboard.status.text())
-        self.store_token(refresh_jwt(int(now) - 7200, 3600),
-                         rotated_at=int(now) - 7200)
+        self.store_token(refresh_jwt(int(now) - 7200, 3600))
         dashboard.show()
         self.assert_expired(dashboard)
         dashboard.close()
@@ -222,16 +209,14 @@ class DashboardTokenInfoTests(UiCase):
     def test_activation_refreshes_expired_state(self):
         from PyQt6.QtWidgets import QApplication, QDialog
         now = time.time()
-        self.store_token(refresh_jwt(int(now) - 100, 3600),
-                         rotated_at=int(now) - 100)
+        self.store_token(refresh_jwt(int(now) - 100, 3600))
         dashboard = self.dashboard()
         dashboard.show()
         dashboard.activateWindow()
         QApplication.processEvents()
         dashboard.update_status()
         self.assertEqual("Angemeldet.", dashboard.status.text())
-        self.store_token(refresh_jwt(int(now) - 7200, 3600),
-                         rotated_at=int(now) - 7200)
+        self.store_token(refresh_jwt(int(now) - 7200, 3600))
         other = QDialog()
         self.addCleanup(other.close)
         other.show()
@@ -245,13 +230,11 @@ class DashboardTokenInfoTests(UiCase):
 
     def test_expired_token_blocks_start_sync_without_waiting_for_timer(self):
         now = time.time()
-        self.store_token(refresh_jwt(int(now) - 100, 3600),
-                         rotated_at=int(now) - 100)
+        self.store_token(refresh_jwt(int(now) - 100, 3600))
         dashboard = self.dashboard()
         dashboard.update_status()
         self.assertEqual("Angemeldet.", dashboard.status.text())
-        self.store_token(refresh_jwt(int(now) - 7200, 3600),
-                         rotated_at=int(now) - 7200)
+        self.store_token(refresh_jwt(int(now) - 7200, 3600))
         dashboard.start_sync()
         self.assert_expired(dashboard)
         self.assertIn("nicht mehr möglich", dashboard.token_info.text())
@@ -259,8 +242,7 @@ class DashboardTokenInfoTests(UiCase):
 
     def test_login_messages_clear_expired_status_style(self):
         now = time.time()
-        self.store_token(refresh_jwt(int(now) - 7200, 3600),
-                         rotated_at=int(now) - 7200)
+        self.store_token(refresh_jwt(int(now) - 7200, 3600))
         dashboard = self.dashboard()
         dashboard.update_status()
         self.assert_expired(dashboard)

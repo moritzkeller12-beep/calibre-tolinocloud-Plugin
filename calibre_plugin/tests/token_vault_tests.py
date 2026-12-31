@@ -15,7 +15,8 @@ from ..token_vault import (REFRESH_MARGIN_FRACTION, REFRESH_MARGIN_MIN,
                            TOKEN_VAULT, check_stored_login, refresh_token_state,
                            start_token_keepalive, stop_token_keepalive)
 from ._support import (JSON_HEADERS, LocalHTTP, PreferencesCase,
-                       break_settings, local_tolino_endpoints, refresh_jwt)
+                       break_settings, exp_only_jwt, local_tolino_endpoints,
+                       refresh_jwt)
 
 
 class TokenServer:
@@ -185,12 +186,14 @@ class KeepaliveTests(VaultCase):
         self.assertAlmostEqual(state.renew_at - now, state.due_in, delta=1)
         self.assertFalse(state.expired)
 
-    def test_refresh_token_state_uses_issued_at_for_legacy_accounts(self):
+    def test_refresh_token_state_uses_token_times_without_anchor(self):
         now = time.time()
         lifetime, age = 3600, 100
         refresh = refresh_jwt(int(now) - age, lifetime)
         config.save_account("A", {"refresh_token": refresh})
-        self.assertEqual(0, config.account_tokens("A")["refresh_rotated_at"])
+        tokens = config.account_tokens("A")
+        self.assertEqual("token", tokens["refresh_anchor_basis"])
+        self.assertNotIn("refresh_rotated_at", tokens)
         margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
         state = refresh_token_state("A", now=now)
         self.assertEqual(int(now) - age + lifetime, state.expires_at)
@@ -252,20 +255,16 @@ class KeepaliveTests(VaultCase):
         self.assertTrue(state.expired)
         self.assertEqual(int(now) - 7200 + 3600, state.expires_at)
 
-    def test_unanchored_legacy_expired_claim_is_not_hard_locked(self):
+    def test_token_without_anchor_uses_token_claims(self):
         now = time.time()
         token = refresh_jwt(int(now) - 7200, 3600)
         config.save_account("A", {"refresh_token": token})
         state = refresh_token_state("A", now=now)
         self.assertTrue(state.has_token)
-        self.assertTrue(state.needs_check)
-        self.assertFalse(state.expired)
-        self.assertIsNone(state.expires_at)
-        self.assertIsNone(state.renew_at)
-        self.assertTrue(config.mark_refresh_checked("A"))
-        checked = refresh_token_state("A", now=now)
-        self.assertFalse(checked.needs_check)
-        self.assertFalse(checked.expired)
+        self.assertFalse(state.needs_check)
+        self.assertTrue(state.expired)
+        self.assertEqual(int(now) - 7200 + 3600, state.expires_at)
+        self.assertEqual(0.0, state.due_in)
 
     def test_replacing_token_via_save_account_resets_old_anchor(self):
         now = time.time()
@@ -276,30 +275,17 @@ class KeepaliveTests(VaultCase):
                          config.account_tokens("A")["refresh_anchor_basis"])
         old = refresh_jwt(int(now) - 7200, 3600)
         config.save_account("A", {"refresh_token": old})
+        tokens = config.account_tokens("A")
+        self.assertEqual("token", tokens["refresh_anchor_basis"])
+        self.assertEqual(0, tokens["refresh_anchor_at"])
         state = refresh_token_state("A", now=now)
-        self.assertTrue(state.needs_check)
-        self.assertFalse(state.expired)
-        self.assertIsNone(state.expires_at)
-
-    def test_old_local_fallback_stamp_keeps_expired_token_expired(self):
-        now = time.time()
-        lifetime = 3600
-        token = refresh_jwt(int(now) - 7200, lifetime)
-        # Altversion speicherte bei abgelaufenem Token die lokale Fallback-Zeit
-        # und zeigte rohes exp; das muss nach dem Update abgelaufen bleiben.
-        config.save_account("A", {"refresh_token": token,
-                                  "refresh_rotated_at": int(now)})
-        state = refresh_token_state("A", now=now)
+        self.assertFalse(state.needs_check)
         self.assertTrue(state.expired)
-        self.assertEqual(0.0, state.due_in)
-        self.assertEqual(int(now) - 7200 + lifetime, state.expires_at)
+        self.assertEqual(int(now) - 7200 + 3600, state.expires_at)
 
     def test_exp_only_token_has_expiry_but_no_plan(self):
-        import base64
         now = time.time()
-        segment = base64.urlsafe_b64encode(json.dumps(
-            {"exp": int(now) + 3600}).encode()).decode().rstrip("=")
-        token = "h.%s.s" % segment
+        token = exp_only_jwt(int(now) + 3600)
         config.save_account("A", {"refresh_token": token})
         state = refresh_token_state("A", now=now)
         self.assertTrue(state.has_token)
@@ -308,8 +294,8 @@ class KeepaliveTests(VaultCase):
         self.assertIsNone(state.due_in)
         self.assertFalse(state.expired)
         later = refresh_token_state("A", now=now + 3700)
-        self.assertFalse(later.expired)
-        self.assertIsNone(later.expires_at)
+        self.assertTrue(later.expired)
+        self.assertEqual(int(now) + 3600, later.expires_at)
         config.save_login_credentials("A", token, "hw")
         fresh = refresh_token_state("A", now=now)
         self.assertEqual(int(now) + 3600, fresh.expires_at)
@@ -318,11 +304,8 @@ class KeepaliveTests(VaultCase):
         self.assertTrue(refresh_token_state("A", now=now + 3700).expired)
 
     def test_fresh_exp_only_with_clock_skew_is_not_falsely_expired(self):
-        import base64
         now = time.time()
-        segment = base64.urlsafe_b64encode(json.dumps(
-            {"exp": int(now) - 3600}).encode()).decode().rstrip("=")
-        token = "h.%s.s" % segment
+        token = exp_only_jwt(int(now) - 3600)
         config.save_account("A", {"refresh_token": "start"})
         config.save_login_credentials("A", token, "hw")
         state = refresh_token_state("A", now=now)

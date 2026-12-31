@@ -61,6 +61,13 @@ def refresh_jwt(iat, lifetime):
     return "h.%s.s" % payload
 
 
+def exp_only_jwt(exp):
+    """Kleiner JWT-artiger Refresh-Token nur mit ``exp``."""
+    payload = base64.urlsafe_b64encode(json.dumps(
+        {"exp": exp}).encode()).decode().rstrip("=")
+    return "h.%s.s" % payload
+
+
 def break_settings(case):
     from .. import config
 

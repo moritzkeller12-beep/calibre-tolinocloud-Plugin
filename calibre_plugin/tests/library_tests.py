@@ -50,7 +50,7 @@ class ColumnTests(unittest.TestCase):
         self.assertEqual({"tolino_read", "tolino_ignore"},
                          existing_custom_columns(database))
 
-    def test_column_state_ignores_a_legacy_id_column(self):
+    def test_column_state_ignores_an_unknown_id_column(self):
         database = CalibreDatabase(
             {"#tolino_id": {"datatype": "text"},
              TOLINO_READ_COLUMN: {"datatype": "bool"}}, dbpath=self.id())

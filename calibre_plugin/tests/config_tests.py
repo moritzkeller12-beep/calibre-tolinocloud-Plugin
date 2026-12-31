@@ -9,17 +9,13 @@ from ._support import CalibreDatabase, PreferencesCase
 
 class AccountTests(PreferencesCase):
 
-    def test_accounts_keep_their_tokens_and_state_apart(self):
-        config.save_account("A", {"refresh_token": "tok-A",
-                                  "state": {"b1": {"tolino_id": "d1"}}},
-                            active="A")
+    def test_accounts_keep_their_tokens_apart(self):
+        config.save_account("A", {"refresh_token": "tok-A"}, active="A")
         config.save_account("B", {"refresh_token": "tok-B"})
         self.assertEqual("tok-A", config.account_summary("A")["refresh_token"])
         self.assertEqual("tok-B", config.account_summary("B")["refresh_token"])
         account = config.account_by_name("A")
         self.assertEqual("A", account["name"])
-        # Der alte globale Zustand wird nicht mehr als Kontowert ausgeliefert.
-        self.assertNotIn("state", account)
         self.assertEqual("A", config.settings()["active_account"])
 
 
@@ -62,35 +58,6 @@ class BookStateTests(PreferencesCase):
         self.assertFalse(config.save_book_state(
             self.database, "A", {"b1": {"tolino_id": "d1"}}, {}))
         self.assertEqual({}, config.load_book_state(self.database, "A"))
-
-    def test_legacy_global_state_is_moved_into_the_library_once(self):
-        legacy = {"b1": {"tolino_id": "d1", "calibre_id": 1,
-                         "reading": {"read": True}}}
-        config.save_account("A", {"refresh_token": "tok-A", "state": legacy})
-        self.assertEqual(legacy, config.load_book_state(self.database, "A"))
-        self.assertEqual(legacy, config.load_book_state(self.database, "A"))
-        self.assertEqual("tok-A", config.account_summary("A")["refresh_token"])
-        accounts = config.PREFERENCES.get("accounts", [])
-        record = next(item for item in accounts if item.get("name") == "A")
-        self.assertNotIn("state", record)
-        # In einer anderen Bibliothek wird der alte Stand nicht erneut aktiv.
-        other = CalibreDatabase()
-        self.assertEqual({}, config.load_book_state(other, "A"))
-
-    def test_a_failed_takeover_keeps_the_legacy_state(self):
-        legacy = {"b1": {"tolino_id": "d1"}}
-        config.save_account("A", {"refresh_token": "tok-A", "state": legacy})
-        self.database.api.pref_fail = True
-        with self.assertRaises(OSError):
-            config.load_book_state(self.database, "A")
-        accounts = config.PREFERENCES.get("accounts", [])
-        record = next(item for item in accounts if item.get("name") == "A")
-        self.assertEqual(legacy, record.get("state"))
-        self.database.api.pref_fail = False
-        self.assertEqual(legacy, config.load_book_state(self.database, "A"))
-        record = next(item for item in config.PREFERENCES.get("accounts", [])
-                      if item.get("name") == "A")
-        self.assertNotIn("state", record)
 
     def test_a_state_save_merges_local_changes_into_the_current_copy(self):
         initial = {"b1": {"tolino_id": "alt", "calibre_id": 1,

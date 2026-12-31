@@ -436,9 +436,8 @@ class SyncDashboard(TokenDisplayMixin, DashboardParts, QDialog):
         if not self.account_name:
             return
         if not save_account(self.account_name, {
-                "refresh_token": "", "refresh_rotated_at": 0,
-                "refresh_anchor_basis": "", "refresh_anchor_at": 0,
-                "refresh_checked_at": 0,
+                "refresh_token": "", "refresh_anchor_basis": "token",
+                "refresh_anchor_at": 0, "refresh_checked_at": 0,
                 "access_token": "", "access_expires_at": 0},
                 active=self.account_name):
             # Nicht gesichert: der Token gilt weiter, das Feld bleibt stehen.

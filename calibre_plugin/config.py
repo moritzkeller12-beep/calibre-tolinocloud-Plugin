@@ -1,6 +1,5 @@
 """Persistent settings and account state for tolino Cloud Sync."""
 import contextlib
-import copy
 import json
 import os
 import threading
@@ -12,7 +11,7 @@ from .comparison import COPY_BOUND_FIELDS
 from .jwt import issued_at as _issued_at
 from .library import read_book_states, write_book_states
 
-# Der alte Name bleibt: eine Umbenennung ohne Migration verliert Konten.
+# Der Namespace bleibt stabil, damit gespeicherte Konten erhalten bleiben.
 PREFERENCE_NAMESPACE = "plugins/Tolino Cloud Sync Lite"
 PREFERENCES = JSONConfig(PREFERENCE_NAMESPACE)
 DEFAULT_ACCOUNT_NAME = "default"
@@ -22,9 +21,8 @@ DEFAULT_ACCOUNT = {
     "partner_id": 1,
     "hardware_id": "",
     "refresh_token": "",
-    "refresh_rotated_at": 0,
     "refresh_anchor_at": 0,
-    "refresh_anchor_basis": "",
+    "refresh_anchor_basis": "token",
     "refresh_checked_at": 0,
     "access_token": "",
     "access_expires_at": 0,
@@ -196,16 +194,11 @@ def load_state(raw):
 
 # Zustandseinträge müssen tief kopiert werden: sonst teilen Worker und
 # Einstellungen dieselben Dicts und Listen.
-def _account(value, fallback_name=DEFAULT_ACCOUNT_NAME, copy_state=True):
+def _account(value, fallback_name=DEFAULT_ACCOUNT_NAME):
     source = value if isinstance(value, dict) else {}
     result = dict(DEFAULT_ACCOUNT)
     result.update({key: source[key] for key in ACCOUNT_KEYS if key in source})
     result["name"] = str(source.get("name") or fallback_name).strip() or fallback_name
-    # Ältere Versionen speicherten den Buchzustand global. Er bleibt bis zur
-    # einmaligen Übernahme in die Bibliothek erhalten.
-    if "state" in source:
-        state = load_state(source.get("state"))
-        result["state"] = copy.deepcopy(state) if copy_state else state
     return result
 
 
@@ -320,13 +313,10 @@ def _write_account(name, values, *, active=_UNSET, preferred_formats=None,
                     and "refresh_anchor_at" not in values
                     and "refresh_anchor_basis" not in values):
                 record.update({"refresh_anchor_at": 0,
-                               "refresh_anchor_basis": "",
-                               "refresh_rotated_at": 0,
+                               "refresh_anchor_basis": "token",
                                "refresh_checked_at": 0})
             record.update({key: values[key] for key in ACCOUNT_KEYS if key in values})
-            if 'state' in values:
-                record['state'] = values['state']
-            records[index] = _account(record, name, copy_state='state' in values)
+            records[index] = _account(record, name)
         changes = {"accounts": records}
         if active is not _UNSET:
             names = {stored for stored, _source in _named_accounts(records)}
@@ -414,61 +404,11 @@ def _merge_state(stored, base, state):
     return merged
 
 
-def _legacy_state(account_name):
-    """Alter Buchzustand aus den globalen Einstellungen (nur für den Umzug)."""
-    with _SETTINGS_LOCK:
-        if not _reload(): return {}
-        source = _account_record(account_name)
-        if source is None: return {}
-        return copy.deepcopy(load_state(source.get("state")))
-
-
-def _forget_legacy_state(account_name):
-    """Den alten Buchzustand aus den globalen Einstellungen entfernen."""
-    with settings_write_lock():
-        if not _reload(): return False
-        raw = PREFERENCES.get("accounts", None)
-        records = list(raw) if isinstance(raw, list) else []
-        named = list(_named_accounts(records))
-        changed = False
-        for index, (stored, source) in enumerate(named):
-            if stored != account_name or not isinstance(source, dict):
-                continue
-            if "state" not in source:
-                return True
-            record = dict(source)
-            record.pop("state", None)
-            records[index] = _account(record, account_name)
-            changed = True
-        if not changed: return True
-        PREFERENCES.update({"accounts": records})
-        return _commit()
-
-
 def load_book_state(database, account_name):
-    """Buchzustand eines Kontos aus der Calibre-Bibliothek laden.
-
-    Liegt dort noch kein Eintrag vor, wird ein alter Stand aus den globalen
-    Einstellungen einmalig in die Bibliothek kopiert und danach aus den
-    globalen Einstellungen entfernt.
-    """
+    """Buchzustand eines Kontos aus der Calibre-Bibliothek laden."""
     name = str(account_name or "").strip()
     if not name: return {}
-    states = read_book_states(database)
-    stored = states.get(name)
-    legacy = _legacy_state(name)
-    if stored:
-        if legacy:
-            _forget_legacy_state(name)
-        return stored
-    if not legacy:
-        return {}
-    if not save_book_state(database, name, legacy, {}):
-        raise OSError(
-            "Der bisherige Sync-Stand konnte nicht in die Calibre-Bibliothek "
-            "übernommen werden.")
-    _forget_legacy_state(name)
-    return copy.deepcopy(legacy)
+    return read_book_states(database).get(name) or {}
 
 
 def save_book_state(database, account_name, state, base):
@@ -530,7 +470,7 @@ def account_tokens(account_name):
     with _SETTINGS_LOCK:
         _reload()
         source = _account_record(account_name) or {}
-    return {key: source.get(key, DEFAULT_ACCOUNT[key]) for key in ACCOUNT_KEYS if key != 'state'}
+    return {key: source.get(key, DEFAULT_ACCOUNT[key]) for key in ACCOUNT_KEYS}
 
 
 def account_by_name(name):
@@ -539,10 +479,7 @@ def account_by_name(name):
         _reload()
         source = _account_record(name)
     if source is None: return {}
-    account = _account(dict(source, name=name), name)
-    # Der alte globale Buchzustand wird nur noch für den Umzug gelesen.
-    account.pop("state", None)
-    return account
+    return _account(dict(source, name=name), name)
 
 
 def _update_account(name, values, allow_virtual_default=True):
@@ -567,7 +504,6 @@ def _credential_values(refresh_token, hardware, partner_id, access_token,
                        access_expires_at, anchor_basis, anchor_at):
     """Gemeinsame Kontowerte fuer einen neuen Zugang."""
     values = {"refresh_token": refresh_token, "hardware_id": hardware,
-              "refresh_rotated_at": 0,
               "refresh_anchor_basis": anchor_basis,
               "refresh_anchor_at": anchor_at,
               "refresh_checked_at": 0,
@@ -622,7 +558,6 @@ def save_refresh_token(account_name, token, previous=None):
             if current != str(previous).strip(): return False
         return _update_account(account_name, {
             'refresh_token': token,
-            'refresh_rotated_at': 0,
             'refresh_anchor_basis': 'local',
             'refresh_anchor_at': time.time(),
             'refresh_checked_at': 0})
@@ -669,9 +604,8 @@ def clear_refresh_token_if_unchanged(account_name, rejected_token):
         # Ein entferntes Konto darf ein verspaeteter Callback nicht anlegen.
         # Mit dem Refresh-Token ist auch der Access-Token dieser Sitzung tot.
         return _update_account(account_name, {
-            "refresh_token": "", "refresh_rotated_at": 0,
-            "refresh_anchor_basis": "", "refresh_anchor_at": 0,
-            "refresh_checked_at": 0,
+            "refresh_token": "", "refresh_anchor_basis": "token",
+            "refresh_anchor_at": 0, "refresh_checked_at": 0,
             "access_token": "", "access_expires_at": 0},
             allow_virtual_default=False)
 
