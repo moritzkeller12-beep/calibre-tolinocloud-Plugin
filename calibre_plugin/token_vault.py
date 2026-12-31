@@ -162,23 +162,17 @@ class TokenVault:
     def due_in(self, account_name):
         """Sekunden bis zur naechsten Erneuerung; None heisst unbekannt.
 
-        Zwei Grenzen zaehlen: ein Fuenftel der Refresh-Token-Laufzeit (aus
-        ``exp-iat``, also unabhaengig von der lokalen Uhr) und der Ablauf des
-        gespeicherten Access-Tokens.
+        Nur die Laufzeit des Refresh-Tokens zaehlt: ein Fuenftel Vorlauf
+        (aus ``exp-iat``, also unabhaengig von der lokalen Uhr). Der
+        Access-Token ist Wegwerfware und wird erst bei Bedarf getauscht.
         """
         values = account_tokens(account_name)
         if not normalize_refresh_token(values.get("refresh_token")): return None
-        now, deadlines = time.time(), []
         lifetime = lifetime_seconds(values["refresh_token"])
         rotated = _seconds(values.get("refresh_rotated_at"))
-        if lifetime and rotated:
-            margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
-            deadlines.append(rotated + lifetime - margin)
-        access_expires = _seconds(values.get("access_expires_at"))
-        if access_expires:
-            deadlines.append(access_expires)
-        if not deadlines: return None
-        return max(0.0, min(deadlines) - now)
+        if not lifetime or not rotated: return None
+        margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
+        return max(0.0, rotated + lifetime - margin - time.time())
 
     def next_delay(self, default):
         """Wartezeit bis zur naechsten Runde (5 min bis ``default``)."""
@@ -201,10 +195,11 @@ class TokenVault:
         ``failed`` zaehlt Konten, deren Rotation nicht moeglich war -- ein
         Aufrufer ohne offenes Calibre (``tools/token_refresh.py``) kann so
         mit einem Exit-Code melden, dass etwas nicht stimmt. Mit ``only_due``
-        bleiben Konten aus, deren Token noch lange gilt:
-        jede Rotation ist ein Einmal-Tausch und soll nur passieren, wenn die
-        Laufzeit es verlangt. Ein faelliges Konto wird auch dann getauscht,
-        wenn sein Access-Token noch gilt -- sonst liefe der Refresh-Token ab.
+        bleiben Konten aus, deren Token noch lange gilt oder deren
+        Refresh-Token-Laufzeit unbekannt ist: jede Rotation ist ein
+        Einmal-Tausch und soll nur passieren, wenn die Laufzeit es verlangt.
+        Ein faelliges Konto wird auch dann getauscht, wenn sein Access-Token
+        noch gilt -- sonst liefe der Refresh-Token ab.
         """
         if not settings_writable():
             # Ein Token, dessen Rotation nicht gespeichert werden kann, waere
@@ -226,7 +221,9 @@ class TokenVault:
                 continue
             if only_due:
                 due = self.due_in(name)
-                if due is not None and due > 0: continue
+                # Unbekannte Laufzeit ist kein Fälligkeitstermin: der
+                # Access-Token allein loest keine Rotation mehr aus.
+                if due is None or due > 0: continue
             try:
                 self.login(name, lock_timeout=0, force=True)
                 rotated += 1

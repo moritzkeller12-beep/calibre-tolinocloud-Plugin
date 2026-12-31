@@ -4,6 +4,7 @@ Der Vault spricht einen Loopback-Token-Endpunkt an (echte Sockets) und
 schreibt in einen echten Einstellungsspeicher; geprüft wird, was nach einem
 Tausch im Konto steht und was bei Ablehnung oder belegtem Lock passiert.
 """
+import base64
 import contextlib
 import json
 import time
@@ -11,10 +12,17 @@ from urllib.parse import parse_qs
 
 from .. import config
 from ..errors import TolinoAuthError
-from ..token_vault import (TOKEN_VAULT, check_stored_login,
+from ..token_vault import (REFRESH_MARGIN_FRACTION, REFRESH_MARGIN_MIN,
+                           TOKEN_VAULT, check_stored_login,
                            start_token_keepalive, stop_token_keepalive)
 from ._support import (JSON_HEADERS, LocalHTTP, PreferencesCase,
                        break_settings, local_tolino_endpoints)
+
+
+def refresh_jwt(iat, lifetime):
+    payload = base64.urlsafe_b64encode(json.dumps(
+        {"iat": iat, "exp": iat + lifetime}).encode()).decode().rstrip("=")
+    return "h.%s.s" % payload
 
 
 class TokenServer:
@@ -144,6 +152,41 @@ class LockTests(VaultCase):
 
 class KeepaliveTests(VaultCase):
 
+    def test_access_expiry_alone_does_not_make_a_refresh_due(self):
+        server = TokenServer()
+        config.save_account("A", {"refresh_token": "opaque", "hardware_id": "hw",
+                                  "access_token": "acc",
+                                  "access_expires_at": time.time() - 60})
+        self.assertIsNone(TOKEN_VAULT.due_in("A"))
+        with self.vault(server):
+            self.assertEqual((0, 0),
+                             TOKEN_VAULT.keepalive_refresh(only_due=True))
+        self.assertEqual([], server.server.requests)
+        self.assertEqual("opaque", config.account_summary("A")["refresh_token"])
+
+    def test_only_the_refresh_token_lifetime_sets_the_due_time(self):
+        now = time.time()
+        lifetime, age = 3600, 100
+        refresh = refresh_jwt(int(now) - age, lifetime)
+        config.save_account("A", {"refresh_token": "start"})
+        config.save_credentials("A", refresh, "hw",
+                                access_token="acc", access_expires_at=now - 60)
+        margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
+        self.assertAlmostEqual(lifetime - age - margin,
+                               TOKEN_VAULT.due_in("A"), delta=5)
+
+    def test_a_due_refresh_token_is_rotated(self):
+        now = time.time()
+        lifetime = 3600
+        refresh = refresh_jwt(int(now) - 3000, lifetime)
+        config.save_account("A", {"refresh_token": "start"})
+        config.save_credentials("A", refresh, "hw", access_expires_at=now + 3600)
+        server = TokenServer()
+        with self.vault(server):
+            self.assertEqual((1, 0),
+                             TOKEN_VAULT.keepalive_refresh(only_due=True))
+        self.assertEqual([refresh], server.used_tokens)
+        self.assertEqual("rot-1", config.account_summary("A")["refresh_token"])
 
     def test_one_failing_account_does_not_stop_the_others(self):
         server = TokenServer(rejected={"tok-A"})

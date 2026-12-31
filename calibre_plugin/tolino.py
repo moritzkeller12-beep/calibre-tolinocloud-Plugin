@@ -17,8 +17,7 @@ from .errors import SETTINGS_WRITE_DETAIL, TolinoApiError, TolinoAuthError, Toli
 from .inventory import parse_inventory
 from .jwt import (expires_at as token_expires_at,
                   issued_at as token_issued_at,
-                  lifetime_seconds as token_lifetime,
-                  payload as token_payload)
+                  lifetime_seconds as token_lifetime)
 from .partners import PARTNERS, WEBREADER_CLIENT_TYPE, WEBREADER_CLIENT_VERSION, WEBREADER_TOKEN_HEADERS
 from . import sync_data as _sync_data
 
@@ -426,12 +425,8 @@ class TolinoClient:
         # anderen (per `relogin` geladenen) gespeichert haben.
         used_refresh = self.refresh
         payload = {'client_id': self.partner['client_id'], 'grant_type': 'refresh_token', 'refresh_token': used_refresh}
-        # Ohne ``scope`` gilt der beim Ausstellen verwendete (RFC 6749, 6).
-        # Nur mitgeschickt, was im Token steht: ein geratener Wert scheitert
-        # mit invalid_scope und sieht aus wie eine abgelaufene Anmeldung.
-        scope = (token_payload(used_refresh) or {}).get("scope")
-        if isinstance(scope, str) and scope.strip():
-            payload["scope"] = scope.strip()
+        # Wie die tolino-Firmware: kein ``scope`` beim Refresh. Ohne
+        # ``scope`` gilt der beim Ausstellen gewaehrte Umfang (RFC 6749, 6).
         try:
             data = self._request(self.partner['token_url'], 'POST', payload, form=True, authenticated=False)
         except (TolinoApiError, TolinoAuthError) as exc:

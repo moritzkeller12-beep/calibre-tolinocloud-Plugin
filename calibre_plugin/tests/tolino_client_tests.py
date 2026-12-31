@@ -6,6 +6,7 @@ Kopfdaten, Rotationsreihenfolge, Multipart-Body, PATCH-Nutzlast). Das sind
 die Fehler, die den Nutzer ausloggen, einen Einmal-Token verbrennen oder
 falsche Daten in die Cloud schreiben.
 """
+import base64
 import contextlib
 import json
 import time
@@ -74,6 +75,18 @@ class LoginTests(unittest.TestCase):
         self.assertEqual(["rot-1"], saved)
         self.assertIn("grant_type=refresh_token", request["body"].decode())
         self.assertIn("refresh_token=start", request["body"].decode())
+
+    def test_the_refresh_request_omits_scope_like_the_firmware(self):
+        payload = base64.urlsafe_b64encode(json.dumps(
+            {"scope": "bosh shop", "iat": 1, "exp": 1000000}).encode()
+        ).decode().rstrip("=")
+        refresh = "h.%s.s" % payload
+        with served(token_server(), refresh=refresh) as (client, server):
+            self.assertEqual("rot-1", client.login())
+            form = parse_qs(server.requests[0]["body"].decode())
+        self.assertEqual(["client_id", "grant_type", "refresh_token"],
+                         sorted(form))
+        self.assertEqual([refresh], form["refresh_token"])
 
 
 def json_reply(payload):
