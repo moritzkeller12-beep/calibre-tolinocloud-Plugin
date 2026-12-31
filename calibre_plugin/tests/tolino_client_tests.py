@@ -6,6 +6,7 @@ Kopfdaten, Rotationsreihenfolge, Multipart-Body, PATCH-Nutzlast). Das sind
 die Fehler, die den Nutzer ausloggen, einen Einmal-Token verbrennen oder
 falsche Daten in die Cloud schreiben.
 """
+import base64
 import contextlib
 import json
 import time
@@ -43,6 +44,23 @@ def served(http, refresh="start", hardware=HARDWARE, **options):
         yield TolinoClient(1, hardware, refresh=refresh, **options), server
 
 
+class RedirectSafetyTests(unittest.TestCase):
+
+    def test_a_broken_redirect_url_is_rejected_as_unsafe(self):
+        """Ein kaputter Link ist N02, kein roher ValueError (E99)."""
+        from urllib.request import Request
+
+        from ..tolino import _SafeRedirects
+
+        request = Request("https://bosh.pageplace.de/bosh/rest/x")
+        for target in ("https://[::1", "https://example.com:bad/"):
+            with self.subTest(target=target):
+                with self.assertRaises(TolinoApiError) as caught:
+                    _SafeRedirects().redirect_request(
+                        request, None, 302, "Found", {}, target)
+                self.assertEqual("N02", caught.exception.code)
+
+
 class LoginTests(unittest.TestCase):
 
     def test_login_exchanges_the_token_and_reports_the_rotation(self):
@@ -57,6 +75,18 @@ class LoginTests(unittest.TestCase):
         self.assertEqual(["rot-1"], saved)
         self.assertIn("grant_type=refresh_token", request["body"].decode())
         self.assertIn("refresh_token=start", request["body"].decode())
+
+    def test_the_refresh_request_omits_scope_like_the_firmware(self):
+        payload = base64.urlsafe_b64encode(json.dumps(
+            {"scope": "bosh shop", "iat": 1, "exp": 1000000}).encode()
+        ).decode().rstrip("=")
+        refresh = "h.%s.s" % payload
+        with served(token_server(), refresh=refresh) as (client, server):
+            self.assertEqual("rot-1", client.login())
+            form = parse_qs(server.requests[0]["body"].decode())
+        self.assertEqual(["client_id", "grant_type", "refresh_token"],
+                         sorted(form))
+        self.assertEqual([refresh], form["refresh_token"])
 
 
 def json_reply(payload):

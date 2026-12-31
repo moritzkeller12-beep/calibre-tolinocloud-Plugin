@@ -6,6 +6,10 @@ Laufzeit eines Tokens). Der Token selbst wird nie verändert oder geloggt.
 import base64
 import json
 
+# Ab dieser Abweichung gilt die lokale Uhr gegenueber den Token-Zeiten als
+# falsch gestellt; Gültigkeit und Anzeige rechnen dann relativ.
+CLOCK_SKEW_TOLERANCE = 300
+
 
 def payload(token):
     """Decode the unverified payload of a JWT-style token (or None)."""

@@ -4,8 +4,10 @@ Enthaelt nur, was die Suite wirklich braucht: der UI-Loader mit Qt-/Calibre-
 Stubs, ein echtes PyQt6-Offscreen-Fenster, ein Loopback-HTTP-Server, die
 Calibre-Datenbankgrenze und das Dashboard-Doppel.
 """
+import base64
 import contextlib
 import importlib
+import json
 import os
 import shutil
 import sys
@@ -24,6 +26,24 @@ UUID = "11111111-1111-4111-8111-111111111111"
 OTHER = "22222222-2222-4222-8222-222222222222"
 JSON_HEADERS = {"Content-Type": "application/json"}
 
+# Qt-/Calibre-nahe Module werden je Test mit frischen Stubs geladen; reine
+# Logikmodule bleiben dieselbe Instanz.
+_UI_MODULES = (
+    "calibre_plugin.ui", "calibre_plugin.ui_common",
+    "calibre_plugin.ui_dialog_parts", "calibre_plugin.ui_dialogs",
+    "calibre_plugin.ui_problem_dialog", "calibre_plugin.ui_downloads",
+    "calibre_plugin.ui_compare_model", "calibre_plugin.planning",
+    "calibre_plugin.cdp_transport", "calibre_plugin.ui_workers",
+    "calibre_plugin.ui_auth_workers", "calibre_plugin.ui_token_display",
+    "calibre_plugin.ui_dashboard_accounts", "calibre_plugin.ui_dashboard",
+    "calibre_plugin.ui_dashboard_parts", "calibre_plugin.sync_results",
+)
+_DIALOG_MODULES = (
+    "calibre_plugin.ui_common", "calibre_plugin.ui_downloads",
+    "calibre_plugin.ui_compare_model", "calibre_plugin.ui_dialog_parts",
+    "calibre_plugin.ui_dialogs", "calibre_plugin.ui_problem_dialog",
+)
+
 
 class PreferencesCase(unittest.TestCase):
 
@@ -34,6 +54,20 @@ class PreferencesCase(unittest.TestCase):
         config.PREFERENCES = config.JSONConfig("test-%s" % uuid.uuid4().hex)
         self.addCleanup(setattr, config, "PREFERENCES",
                         self._original_preferences)
+
+
+def refresh_jwt(iat, lifetime):
+    """Kleiner JWT-artiger Refresh-Token mit ``iat`` und ``exp``."""
+    payload = base64.urlsafe_b64encode(json.dumps(
+        {"iat": iat, "exp": iat + lifetime}).encode()).decode().rstrip("=")
+    return "h.%s.s" % payload
+
+
+def exp_only_jwt(exp):
+    """Kleiner JWT-artiger Refresh-Token nur mit ``exp``."""
+    payload = base64.urlsafe_b64encode(json.dumps(
+        {"exp": exp}).encode()).decode().rstrip("=")
+    return "h.%s.s" % payload
 
 
 def break_settings(case):
@@ -138,35 +172,30 @@ def ui_module_for(test_case, qt_stub):
     # Logikmodule (Token-Kandidaten, Crypto) bleiben dieselbe Instanz:
     # sonst patcht ein Test eine Kopie, während bereits importierter
     # Produktivcode die andere benutzt.
-    for module_name in ("calibre_plugin.ui", "calibre_plugin.ui_common",
-                        "calibre_plugin.ui_dialogs",
-                        "calibre_plugin.planning",
-                        "calibre_plugin.cdp_transport",
-                        "calibre_plugin.ui_workers",
-                        "calibre_plugin.ui_auth_workers",
-                        "calibre_plugin.ui_dashboard",
-                        "calibre_plugin.ui_dashboard_parts",
-                        "calibre_plugin.sync_results"):
+    for module_name in _UI_MODULES:
         sys.modules.pop(module_name, None)
     import calibre_plugin
     # Das Paket hält sonst die Referenz auf das zuvor geladene
     # ui-Modul (anderer Qt-Stub) und `from ... import ui` gäbe genau
     # diese alte Fassung zurück.
-    for attribute in ("ui", "ui_common", "ui_dialogs", "cdp_transport",
-                      "ui_workers",
-                      "ui_auth_workers", "ui_dashboard",
-                      "ui_dashboard_parts", "planning", "sync_results"):
+    for module_name in _UI_MODULES:
+        attribute = module_name.rsplit(".", 1)[1]
         if getattr(calibre_plugin, attribute, None) is not None:
             delattr(calibre_plugin, attribute)
     ui_module = importlib.import_module("calibre_plugin.ui")
     # Tests use these modules directly; production's Calibre entrypoint does
     # not re-export them or import them eagerly.
-    ui_module.common = importlib.import_module("calibre_plugin.ui_common")
-    ui_module.dashboard = importlib.import_module("calibre_plugin.ui_dashboard")
-    ui_module.dialogs = importlib.import_module("calibre_plugin.ui_dialogs")
-    ui_module.workers = importlib.import_module("calibre_plugin.ui_workers")
-    ui_module.sync_results = importlib.import_module("calibre_plugin.sync_results")
-    ui_module.auth_workers = importlib.import_module("calibre_plugin.ui_auth_workers")
+    for name, module_name in (("common", "ui_common"),
+                              ("dashboard", "ui_dashboard"),
+                              ("accounts", "ui_dashboard_accounts"),
+                              ("dialogs", "ui_dialogs"),
+                              ("downloads", "ui_downloads"),
+                              ("model", "ui_compare_model"),
+                              ("workers", "ui_workers"),
+                              ("sync_results", "sync_results"),
+                              ("auth_workers", "ui_auth_workers")):
+        setattr(ui_module, name,
+                importlib.import_module("calibre_plugin." + module_name))
     # Stubs stay active until restore_stubs() so that function-level
     # imports (from calibre.gui2 import get_icons) still resolve.
     def restore_stubs():
@@ -180,10 +209,71 @@ def ui_module_for(test_case, qt_stub):
     return ui_module
 
 
-class UiCase(unittest.TestCase):
+@contextlib.contextmanager
+def real_thread_dialogs():
+    """Dialoge mit echten PyQt6-Threads und Signalen laden, danach sauber zurückbauen."""
+    try:
+        from PyQt6 import QtCore, QtWidgets
+    except ImportError as exc:
+        raise unittest.SkipTest("PyQt6 fehlt: %s" % exc) from exc
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    qt = types.ModuleType("qt")
+    qt_core = types.ModuleType("qt.core")
+    for module in (QtCore, QtWidgets):
+        for name in dir(module):
+            if name.startswith(("Q", "Qt", "pyqt")):
+                setattr(qt_core, name, getattr(module, name))
+    qt.core = qt_core
+    calibre = types.ModuleType("calibre")
+    gui2 = types.ModuleType("calibre.gui2")
+    gui2.error_dialog = gui2.info_dialog = lambda *args, **kwargs: None
+    calibre.gui2 = gui2
+    names = ("qt", "qt.core", "calibre", "calibre.gui2") + _DIALOG_MODULES
+    saved = {name: sys.modules.get(name) for name in names}
+    import calibre_plugin
+    attrs = tuple(name.rsplit(".", 1)[1] for name in _DIALOG_MODULES)
+    package_saved = {name: getattr(calibre_plugin, name, None) for name in attrs}
+    for name in names:
+        sys.modules.pop(name, None)
+    sys.modules.update({"qt": qt, "qt.core": qt_core,
+                        "calibre": calibre, "calibre.gui2": gui2})
+    try:
+        yield types.SimpleNamespace(
+            app=app, QtWidgets=QtWidgets,
+            dialogs=importlib.import_module("calibre_plugin.ui_dialogs"),
+            downloads=importlib.import_module("calibre_plugin.ui_downloads"))
+    finally:
+        for name in names:
+            if saved[name] is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = saved[name]
+        for name in attrs:
+            if package_saved[name] is not None:
+                setattr(calibre_plugin, name, package_saved[name])
+            elif hasattr(calibre_plugin, name):
+                delattr(calibre_plugin, name)
+
+
+class UiCase(PreferencesCase):
 
     def setUp(self):
+        super().setUp()
         self.ui = ui_module_for(self, qt_stub=real_qt_stub())
+
+
+def make_dashboard(case):
+    """Echtes Dashboard mit leerem Laden und ohne Update-Netzaufruf."""
+    class Dashboard(case.ui.dashboard.SyncDashboard):
+        def load_values(self):
+            pass
+
+        def check_update(self):
+            pass
+
+    dashboard = Dashboard(None)
+    case.addCleanup(dashboard.deleteLater)
+    return dashboard
 
 
 # --- Echte Qt-Oberflaeche fuer die Dialogtests -------------------------
@@ -416,6 +506,8 @@ class CalibreApi:
     def __init__(self, fail=(), books=None, metadata=None, paths=None,
                  cover=None):
         self.fail = set(fail)
+        self.prefs = {}
+        self.pref_fail = False
         self.values = {}
         self.writes = []
         self.books = list(books or ())
@@ -451,6 +543,14 @@ class CalibreApi:
         self.writes.append((column, dict(values)))
         for book_id, value in values.items():
             self.values[(column, book_id)] = value
+
+    def pref(self, name, default=None):
+        return self.prefs.get(name, default)
+
+    def set_pref(self, name, value):
+        if self.pref_fail:
+            raise OSError("Bibliothek gesperrt")
+        self.prefs[name] = value
 
 
 class CalibreDatabase:

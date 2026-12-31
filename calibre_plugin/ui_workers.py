@@ -6,7 +6,8 @@ from functools import partial
 from qt.core import QObject, pyqtSignal
 from .ui_common import CANCEL_MESSAGE, OP_FAILED, OP_NOT_STARTED, OP_SKIPPED, OP_SUCCEEDED, OUTCOME_BY_KIND, OUTCOME_ZERO
 from .token_vault import TOKEN_VAULT
-from .config import (account_by_name, account_secrets, load_state, save_state)
+from .config import (account_by_name, account_secrets, load_state,
+                     save_book_state)
 from .errors import SETTINGS_WRITE_DETAIL
 from .planning import (local_metadata, metadata_update_fields,
                        plan_collection_updates, remember_collection)
@@ -34,7 +35,7 @@ class SyncWorker(_CancellableWorker):
 
     def __init__(self, context, jobs, removals, meta_updates=None,
                  series_map=None, read_changes=None, titles=None,
-                 metadata=None, state=None):
+                 metadata=None, state=None, database=None):
         _CancellableWorker.__init__(self)
         # Alle Schreibvorgänge gehören zum Startkonto dieses Laufs.
         self.context = context
@@ -58,7 +59,9 @@ class SyncWorker(_CancellableWorker):
             if isinstance(item, dict) and item.get("uuid")
         }
         # Der Worker ändert eine private Zustandskopie; `_state_base` ist der
-        # Ausgangsstand, gegen den nur Änderungen gespeichert werden.
+        # Ausgangsstand, gegen den nur Änderungen gespeichert werden. Der
+        # Zustand liegt in der Bibliothek des Laufs (`database`).
+        self.database = database
         snapshot = state if isinstance(state, dict) else {}
         self.state = copy.deepcopy(snapshot)
         self._state_base = copy.deepcopy(snapshot)
@@ -146,7 +149,8 @@ class SyncWorker(_CancellableWorker):
     def _persist_state(self):
         if not self.account_name: return
         try:
-            stored = save_state(self.account_name, self.state, self._state_base)
+            stored = save_book_state(self.database, self.account_name,
+                                     self.state, self._state_base)
             detail = ""
         except Exception as exc:
             stored, detail = (False, sanitize_error(exc, account_secrets(self.account_name)))
@@ -195,7 +199,7 @@ class SyncWorker(_CancellableWorker):
         for update in self.meta_updates:
             fields = update.fields or {}
             self.meta_ops.append((update, self._add_operation(
-                "metadata", "Metadaten: %s"
+                "metadata", "Buchangaben: %s"
                 % self._label(update.book_uuid, update.book_id,
                               fields.get("title")),
                 book_uuid=update.book_uuid)))
@@ -211,7 +215,7 @@ class SyncWorker(_CancellableWorker):
         self.upload_meta_ops = []
         for job in self.jobs:
             self.upload_meta_ops.append((job, self._add_operation(
-                "metadata", "Metadaten: %s" % job.label(),
+                "metadata", "Buchangaben: %s" % job.label(),
                 book_uuid=job.book_uuid)))
         self.delete_ops = []
         for book_uuid, tolino_id in self.removals:
@@ -372,7 +376,7 @@ class SyncWorker(_CancellableWorker):
         record, operation = item
         ok, _result = self._step(
             operation,
-            "Metadaten: %s" % self._label(
+            "Buchangaben: %s" % self._label(
                 record.book_uuid, record.book_id,
                 (record.fields or {}).get("title")),
             partial(self._client.update_metadata, record.tolino_id,
@@ -397,7 +401,7 @@ class SyncWorker(_CancellableWorker):
                 partial(self._client.upload, job.path))
             if not ok:
                 self._finish_operation(meta_operation, OP_SKIPPED,
-                                       reason="Upload fehlgeschlagen")
+                                       reason="Hochladen fehlgeschlagen")
                 self._advance("Fehlgeschlagen: %s" % job.label())
                 self._advance()
                 continue
@@ -417,6 +421,12 @@ class SyncWorker(_CancellableWorker):
             # Der Upload ist nicht rueckgaengig zu machen: die neue ID muss
             # sofort im Konto stehen, nicht erst am Ende der Phase.
             self._persist_state()
+            # Die ersetzte Kopie muss jetzt weg. Bricht der Lauf vor dem Ende
+            # ab oder scheitert die Anmeldung im Metadaten-Schritt, bliebe sie
+            # sonst ohne Verweis in tolino zurueck. Dieselbe ID ist die neue
+            # Kopie und wird nicht geloescht.
+            if job.old_id and str(job.old_id) != str(new_id):
+                self._remove_replaced_copy(job)
             # Titel/Autor/ISBN nachziehen: tolino hat den Dateinamen als
             # Titel uebernommen, der naechste Vergleich saehe sonst einen
             # Konflikt («Autor oder ISBN weichen ab»).
@@ -424,7 +434,7 @@ class SyncWorker(_CancellableWorker):
                       if isinstance(metadata, dict) else {})
             if fields:
                 meta_ok, _verified = self._step(
-                    meta_operation, "Metadaten: %s" % job.label(),
+                    meta_operation, "Buchangaben: %s" % job.label(),
                     partial(self._client.update_metadata, str(new_id), fields))
                 if meta_ok:
                     entry["meta_verified_fp"] = metadata_fingerprint(metadata)
@@ -432,19 +442,14 @@ class SyncWorker(_CancellableWorker):
             else:
                 self._checkpoint()
                 self._finish_operation(meta_operation, OP_SKIPPED,
-                                       reason="keine Metadaten zu setzen")
+                                       reason="keine Buchangaben zu setzen")
             self._advance()
-            replaced = bool(job.old_id) and str(job.old_id) != str(new_id)
             if job.cover:
                 try:
                     self._client.upload_cover(new_id, job.cover, image_suffix(job.cover))
                 except Exception as exc:
                     cover_op = self._add_operation('cover', 'Buchcover: %s' % job.label(), book_uuid=job.book_uuid)
                     self._fail(cover_op, exc, fatal=True)
-            # Liefert tolino beim Ersetzen dieselbe ID, ist das die neue
-            # Kopie -- sie darf nicht als «alte» gelöscht werden.
-            if replaced:
-                self._remove_replaced_copy(job)
             self._advance("Hochgeladen: %s" % job.label())
 
     def run(self):
@@ -524,11 +529,13 @@ class PrepareWorker(_CancellableWorker):
     failed = pyqtSignal(str)
     progress = pyqtSignal(str)
 
-    def __init__(self, context, metadata, state=None, lock_timeout=5):
+    def __init__(self, context, metadata, state=None, lock_timeout=5,
+                 database=None):
         _CancellableWorker.__init__(self)
         self.context, self.metadata = context, metadata
+        self.database = database
         # Ausgangszustand des Kontos; der Worker kopiert ihn vor dem
-        # Vergleich, damit nichts Unbestaetigtes in den Einstellungen landet.
+        # Vergleich, damit nichts Unbestaetigtes in der Bibliothek landet.
         self.state, self.lock_timeout = state, lock_timeout
         self.account_name = self.context.account_name
 
@@ -610,7 +617,8 @@ class PrepareWorker(_CancellableWorker):
                 # EINEM Schreibvorgang sichern. Ein entferntes Konto bleibt
                 # Sonderfall; ein Schreibfehler gilt nicht als «bereit».
                 try:
-                    stored = save_state(self.account_name, state, original_state)
+                    stored = save_book_state(self.database, self.account_name,
+                                             state, original_state)
                 except Exception:
                     stored = False
                 if not stored and account_by_name(self.account_name):

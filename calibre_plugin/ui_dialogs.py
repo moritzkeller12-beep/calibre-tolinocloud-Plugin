@@ -1,209 +1,54 @@
-"""Dialoge für den tolino-Bibliotheksvergleich."""
+"""Vergleichsfenster (Bestaetigung) und Einstieg in «Buecher pruefen»."""
 import os
-import re
-from collections import namedtuple
-from typing import NamedTuple
+import time
 
-from qt.core import (QCheckBox, QComboBox, QDialog, QEvent, QFileDialog, QTimer,
-                     QHBoxLayout, QHeaderView, QItemSelectionModel, QLabel,
-                     QMenu, QMessageBox, QPushButton, QStyledItemDelegate,
-                     QTableWidget, QTableWidgetItem, QVBoxLayout, Qt)
-from .ui_common import _set_enabled, gui_guard, start_call
-from .planning import plural
-from calibre.gui2 import error_dialog, info_dialog
+from qt.core import (QCheckBox, QComboBox, QDialog, QHBoxLayout,
+                     QHeaderView, QItemSelectionModel, QLabel, QMenu,
+                     QMessageBox, QPushButton, QTableWidget,
+                     QTableWidgetItem, QTimer, QVBoxLayout, Qt)
 from .comparison import comparison_sort_key
+from .identifiers import valid_book_uuid
 from .library import TOLINO_IGNORE_COLUMN
-from .tolino import log_info, log_warning, report_error, sanitize_error
-
-
-def _selected_rows(table):
-    return [index.row() for index in table.selectionModel().selectedRows()]
-
-
-def _by_fields(*fields, fold=()):
-    return lambda row: tuple((str(row.get(f) or '').casefold() if f in fold else str(row.get(f) or '') for f in fields))
-
-
-_by_title = _by_fields("title", "authors", fold=("title", "authors"))
-_by_authors = _by_fields("authors", "title", fold=("authors", "title"))
-
-
-_by_hint = _by_fields("explanation", "title", fold=("title",))
-_by_isbn = _by_fields("isbn", "title", fold=("title",))
-_by_tolino_id = _by_fields("tolino_id", "title", fold=("title",))
-_by_uuid = _by_fields("uuid", "title", fold=("title",))
-
-
-def _by_presence(is_present):
-    return lambda row: (0 if is_present(row) else 1,) + _by_title(row)
-
-
-_by_calibre = _by_presence(lambda row: row.get("book_id") is not None)
-_by_cloud = _by_presence(lambda row: bool(row.get("tolino_id")))
-
-
-def _metadata_first(row):
-    return (0 if row.get('metadata') else 1,) + comparison_sort_key(row)[2:]
-
-
-def row_choice(row, key):
-    """Aktuelle Auswahl einer Vergleichszeile; «read» liegt im ReadState."""
-    if key == "read": return bool(getattr(row.get("read"), "chosen", False))
-    return bool(row.get(key))
-
-
-_read_first = _by_presence(lambda row: row_choice(row, "read"))
-
-
-def _by_progress(row):
-    progress = row.get("progress")
-    percent = getattr(progress, 'percent', None) if getattr(progress, 'known', False) else None
-    return (0 if percent is not None else 1,) + (-int(percent) if percent is not None else 0,) + _by_title(row)
-
-
-class _Column(NamedTuple):
-    """Eine Vergleichsspalte: Titel, Tooltip, Sortierschlüssel, technisch."""
-
-    label: str
-    tooltip: str
-    sort_key: object
-    technical: bool = False
-
-
-_READ_COLUMN_TOOLTIP = ("Auswahl = gelesen; keine Auswahl = ungelesen. Die "
-                        "Calibre-Spalte #tolino_read ist nur informativ.")
-_EMPTY_PREFIX = "Es wurde nichts geändert: Die markierten Bücher "
-_IS_DELETED = lambda row: bool(row.get("delete_cloud"))
-_CAN_DELETE = lambda row: not _IS_DELETED(row) and row_capabilities(row)["delete"]
-_DELETE_CLOUD = "delete_marked_from_cloud"
-_CLEAR_CLOUD = "clear_cloud_delete_for_marked_rows"
-_CloudDelete = namedtuple("_CloudDelete", "label title message predicate action")
-_CLOUD_DELETE_SPECS = {
-    _DELETE_CLOUD: _CloudDelete(
-        "Aus der tolino Cloud löschen …", "Nichts zu löschen",
-        _EMPTY_PREFIX + "liegen nicht in tolino oder sind bereits zum Löschen markiert.",
-        _CAN_DELETE, lambda row: row.update(delete_cloud=True, upload=False, metadata=False)),
-    _CLEAR_CLOUD: _CloudDelete(
-        "Löschmarkierung aufheben", "Löschmarkierung aufheben",
-        _EMPTY_PREFIX + "sind nicht zum Löschen vorgemerkt.",
-        _IS_DELETED, lambda row: row.pop('delete_cloud', None)),
-}
-
-
-class _ActionSpec(NamedTuple):
-    """Eine Auswahlspalte: Schlüssel, Titel, Tooltip, Sortierung, Texte."""
-
-    key: str
-    label: str
-    tooltip: str
-    sort_key: object
-    feedback: tuple
-
-
-# EINE Quelle fuer Spalten, Auswahlschluessel und Rueckmeldungstexte.
-_ACTION_SPECS = (
-    _ActionSpec("upload", "Upload", "Buchdatei in die Cloud hochladen.",
-                comparison_sort_key,
-                ("Upload aktiviert", "Upload deaktiviert")),
-    _ActionSpec("metadata", "Metadaten",
-                "Titel, Autor und ISBN ohne Upload aktualisieren.",
-                _metadata_first,
-                ("Metadaten aktiviert", "Metadaten deaktiviert")),
-    _ActionSpec("read", "Gelesen", _READ_COLUMN_TOOLTIP, _read_first,
-                ("Als gelesen markiert", "Als ungelesen markiert")),
-)
-
-
-def row_capabilities(row):
-    """Was darf diese Vergleichszeile? -- EINE Quelle für alle vier Stellen.
-
-    Die Funktion beschreibt nur die technische Anwendbarkeit, nicht die
-    Empfehlung: ein unsicher zugeordnetes Buch darf manuell hochgeladen
-    werden, wird aber nicht vorgeschlagen. Export und Löschmarkierung sind
-    keine Auswahlspalten und deshalb hier nicht enthalten.
-    """
-    has_book = row.get("book_id") is not None
-    in_cloud = bool(row.get("tolino_id"))
-    ignored = bool(row.get("ignored"))
-    deleting = _IS_DELETED(row)
-    usable = not ignored and not deleting
-    return {
-        "upload": bool(has_book and usable
-                       and row.get("has_preferred_format", True)),
-        "metadata": bool(has_book and in_cloud and usable),
-        "read": bool(in_cloud and usable and row["read"].known),
-        # Download ist auch für eine bereits markierte Kopie sinnvoll:
-        # damit lässt sich die Datei vor dem Löschen noch retten.
-        "download": in_cloud,
-        "delete": bool(in_cloud and not ignored),
-        "usable": usable,
-    }
-
-
-class _CellCheckDelegate(QStyledItemDelegate):
-    """Schaltet eine Auswahlzelle beim Klick auf die ganze Zelle um.
-
-    Gezeichnet wird der normale, linksbündige Qt-Indikator; ein eigener
-    Paint-Pfad ist weder nötig noch erwünscht.
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._last_toggle, self._ignore_release = None, False
-
-    def editorEvent(self, event, model, option, index):
-        if event.type() == QEvent.Type.MouseButtonPress:
-            self._last_toggle, self._ignore_release = None, False
-            return False
-        if event.type() == QEvent.Type.MouseButtonDblClick:
-            if (self._last_toggle is not None
-                    and self._last_toggle[:2] == (model, index)):
-                model.setData(self._last_toggle[1], self._last_toggle[2], Qt.ItemDataRole.CheckStateRole)
-            self._last_toggle, self._ignore_release = None, True
-            return True
-        if (event.type() == QEvent.Type.MouseButtonRelease
-                and self._ignore_release):
-            self._ignore_release = False
-            return True
-        if event.type() != QEvent.Type.MouseButtonRelease:
-            return QStyledItemDelegate.editorEvent(self, event, model, option, index)
-        if event.button() != Qt.MouseButton.LeftButton: return False
-        flags = model.flags(index)
-        required = Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled
-        if (flags & required) != required: return False
-        state = index.data(Qt.ItemDataRole.CheckStateRole)
-        previous = state
-        checked = getattr(state, 'value', state) == Qt.CheckState.Checked.value
-        state = (Qt.CheckState.Unchecked if checked else Qt.CheckState.Checked)
-        changed = model.setData(index, state, Qt.ItemDataRole.CheckStateRole)
-        if changed:
-            self._last_toggle = (model, index, previous)
-        return changed
+from .planning import plural
+from .tolino import log_info
+from .ui_common import (OPEN_POINTS_TEXT, SYNC_BUTTON_TEXT, divider,
+                        scale_font)
+from .ui_compare_model import (
+    ACTION_TEXT as _ACTION_TEXT, ROW_ACTIONS as _ROW_ACTIONS,
+    ACTION_HINT, DISABLED_TIPS, _ACTION_SPECS, _CLEAR_CLOUD,
+    _CLOUD_DELETE_SPECS, _Column, _DELETE_CLOUD, _IS_DELETED,
+    _READ_COLUMN_TOOLTIP, _by_authors, _by_calibre, _by_cloud, _by_hint,
+    _by_isbn, _by_progress, _by_title, _by_tolino_id, _by_uuid,
+    _open_case_count, _scan_rows, action_tip, apply_metadata_row,
+    apply_upload_row, delete_label, row_capabilities, row_choice)
+from .ui_downloads import ClientSource, DownloadSession
+from .ui_dialog_parts import (
+    _CellCheckDelegate, _Feedback, _selected_rows)
+from .ui_problem_dialog import ProblemDialog
 
 
 class InventoryDialog(QDialog):
     """Bestandsvergleich: pro Buch drei Aktionen zum Auswählen.
 
-    Links stehen **Upload** (Datei), **Metadaten** (Titel, Autor und ISBN)
+    Links stehen **Hochladen** (Datei), **Buchangaben** (Titel, Autor und ISBN)
     oder **Lesestatus**. Die Spalten **Calibre** und **tolino** zeigen
     den Bestand; **Hinweis** erklärt die Zeile. Technische Angaben und
     Sammelaktionen sind getrennt erreichbar.
     """
 
+    LAZY_INITIAL_ROWS = 400
+    LAZY_CHUNK = 400
     ACTION_KEYS = tuple(spec.key for spec in _ACTION_SPECS)
     ACTION_COLUMNS = tuple((_Column(spec.label, spec.tooltip, spec.sort_key) for spec in _ACTION_SPECS))
-    ACTION_LABELS = {
-        (spec.key, enabled): spec.feedback[0 if enabled else 1]
-        for spec in _ACTION_SPECS for enabled in (True, False)
-    }
+    ACTION_TEXT = _ACTION_TEXT
     ACTION_TOOLTIPS = {spec.key: spec.tooltip for spec in _ACTION_SPECS}
     ACTION_TOOLTIPS['read'] = _READ_COLUMN_TOOLTIP + ' Im ausgewählten tolino-Konto änderbar.'
     DATA_COLUMNS = (
         _Column("Calibre", "Buch in Calibre vorhanden.", _by_calibre),
         _Column("tolino",
                 "Buch im ausgewählten tolino-Konto vorhanden.", _by_cloud),
-        _Column("Buchtitel", "Buchtitel", _by_title),
-        _Column("Autor(en)", "Autor(en)", _by_authors),
+        _Column("Titel", "Titel", _by_title),
+        _Column("Autor", "Autor", _by_authors),
         _Column("Hinweis", "Grund und Unterschiede des Vergleichs.",
                 _by_hint),
         _Column("Fortschritt",
@@ -211,7 +56,7 @@ class InventoryDialog(QDialog):
                 "Rückschreiben).", _by_progress),
         _Column("ISBN", "ISBN (technisch, ausgeblendet)", _by_isbn, True),
         _Column("tolino-ID",
-                "tolino-ID der Cloud-Kopie (technisch, ausgeblendet)",
+                "tolino-ID der tolino-Kopie (technisch, ausgeblendet)",
                 _by_tolino_id, True),
         _Column("UUID",
                 "Calibre-UUID (technisch, ausgeblendet)", _by_uuid, True),
@@ -219,8 +64,8 @@ class InventoryDialog(QDialog):
     COLUMNS = ACTION_COLUMNS + DATA_COLUMNS
     HEADERS = tuple(column.label for column in COLUMNS)
     TECHNICAL_COLUMNS = tuple((index for index, column in enumerate(COLUMNS) if column.technical))
-    TITLE_COLUMN = HEADERS.index("Buchtitel")
-    AUTHORS_COLUMN = HEADERS.index("Autor(en)")
+    TITLE_COLUMN = HEADERS.index("Titel")
+    AUTHORS_COLUMN = HEADERS.index("Autor")
     HINT_COLUMN = HEADERS.index("Hinweis")
     GROUP_FILTERS = (
         ("Alle", None),
@@ -232,52 +77,24 @@ class InventoryDialog(QDialog):
     )
 
     IGNORED_TOOLTIP = 'In Calibre ignoriert (%s) – wird nicht abgeglichen.' % TOLINO_IGNORE_COLUMN
-    DELETE_TOOLTIP = 'Zum Löschen aus tolino markiert – zuerst «Löschmarkierung aufheben».'
-    INTRO_TEXT = ("Wähle pro Buch: Upload (Datei), Metadaten "
-                  "(Titel, Autor, ISBN) oder Lesestatus. Geändert wird erst "
-                  "mit «Synchronisierung starten».")
+    DELETE_TOOLTIP = 'Zum Löschen vorgemerkt – zuerst «%s».' % delete_label(True)
+    TITLE_TEXT = "Calibre mit tolino vergleichen"
+    INTRO_TIP = ("Wähle pro Buch: Hochladen (Buchdatei), Buchangaben "
+                 "(Titel, Autor, ISBN) oder Lesestatus. Offene Fälle "
+                 "klärst du unter «Bücher prüfen». Synchronisiert wird "
+                 "erst mit «Änderungen synchronisieren».")
 
-    # (Label, Methode, feste Argumente, Prädikat): EINE Tabelle für Menü,
-    # Sichtbarkeit und Ausführung.
-    ROW_ACTIONS = (
-        ("Upload aktivieren", "set_column_for_marked_rows",
-         ("upload", True, "haben schon diese Auswahl oder keine Datei"),
-         lambda row: (row_capabilities(row)["upload"]
-                      and not row.get("upload"))),
-        ("Upload deaktivieren", "set_column_for_marked_rows",
-         ("upload", False, "waren schon abgewählt oder haben keine Datei"),
-         lambda row: bool(row.get("upload"))),
-        ("Metadaten aktivieren", "set_column_for_marked_rows",
-         ("metadata", True,
-          "haben schon diese Auswahl oder liegen nicht in der Cloud"),
-         lambda row: (row_capabilities(row)["metadata"]
-                      and not row.get("metadata"))),
-        ("Metadaten deaktivieren", "set_column_for_marked_rows",
-         ("metadata", False,
-          "waren schon abgewählt oder liegen nicht in der Cloud"),
-         lambda row: bool(row.get("metadata"))),
-        ("Als gelesen markieren", "set_column_for_marked_rows",
-         ("read", True,
-          "sind schon gelesen oder liegen nicht in der Cloud"),
-         lambda row: (row_capabilities(row)["read"]
-                      and not row_choice(row, "read"))),
-        ("Als ungelesen markieren", "set_column_for_marked_rows",
-         ("read", False,
-          "sind bereits ungelesen oder liegen nicht in der Cloud"),
-         lambda row: (row_capabilities(row)["read"]
-                      and row_choice(row, "read"))),
-        ("Aus tolino herunterladen …", "download_selected", (),
-         lambda row: row_capabilities(row)["download"]),
-    ) + tuple((spec.label, method, (), spec.predicate)
-              for method, spec in _CLOUD_DELETE_SPECS.items())
+    ROW_ACTIONS = _ROW_ACTIONS
 
     @staticmethod
     def default_actions(row):
-        """Vorschläge für Upload und Metadaten dieser Zeile.
+        """Vorschläge für Hochladen und Buchangaben dieser Zeile.
 
-        Unsichere Zuordnungen bleiben unverändert, da ein Upload Duplikate
-        erzeugen könnte. Bücher ohne passendes Upload-Format erhalten keinen
-        Upload-Vorschlag.
+        Unsichere Zuordnungen bleiben unverändert, da ein Hochladen Duplikate
+        erzeugen könnte. Auch eine geänderte Buchdatei wird nicht vorausgewählt:
+        Hochladen ersetzt die tolino-Kopie und kann Lesestatus, Lesefortschritt
+        und Sammlungen verlieren; die Auswahl trifft der Nutzer bewusst. Bücher
+        ohne passendes Dateiformat erhalten keinen Hochladen-Vorschlag.
         """
         caps = row_capabilities(row)
         if not caps["usable"] or row.get("status") == "review": return (False, False)
@@ -285,19 +102,19 @@ class InventoryDialog(QDialog):
             if row.get("stale_cloud_id"): return (False, False)
             return (caps["upload"], False)
         if row.get("status") == "changed":
-            if row.get("file_changed"): return (caps["upload"], False)
+            if row.get("file_changed"): return (False, False)
             return (False, caps["metadata"])
         return (False, False)
 
-    def __init__(self, rows, parent=None, client_factory=None, options=None):
+    def __init__(self, rows, parent=None, client_factory=None, options=None,
+                 on_pair=None, on_ignore=None):
         QDialog.__init__(self, parent)
-        self.setWindowTitle("Bibliothek vergleichen")
-        self.client_factory = client_factory
-        # Eine Anmeldung fuer das ganze Fenster: jede Aktion loggte sonst neu
-        # ein und rotierte dabei den Refresh-Token.
-        self._cached_client, self._technical_visible = None, False
+        self.setWindowTitle(self.TITLE_TEXT)
+        self.on_pair = on_pair
+        self.on_ignore = on_ignore
+        self._technical_visible = False
         self.options = dict(options or {})
-        self._syncing_checks, self._call_thread = False, None
+        self._syncing_checks = False
         self.rows = []
         # Der Tabellenaufbau aktualisiert die Zusammenfassung vor dem Footer.
         self.summary = self.confirm = self.action_feedback = None
@@ -310,10 +127,21 @@ class InventoryDialog(QDialog):
         self._build_toolbar(layout)
         self._build_table(layout)
         self._build_footer(layout)
+        self._feedback = _Feedback(
+            self, self.action_feedback,
+            ("table", "confirm", "row_actions", "solve_button",
+             "recommend", "clear_selection"),
+            busy_label=self.summary, on_idle=self._update_summary)
+        # Eine Anmeldung fuer das ganze Fenster: jede Aktion loggte sonst neu
+        # ein und rotierte dabei den Refresh-Token.
+        self.downloads = DownloadSession(
+            self, ClientSource(client_factory), self._feedback.busy)
 
     def _prepare_rows(self, rows):
         for row in rows:
             row = dict(row)
+            if "candidate_ids" in row:
+                row["candidate_ids"] = list(row.get("candidate_ids") or ())
             if "upload" not in row or "metadata" not in row:
                 row["upload"], row["metadata"] = self.default_actions(row)
             # Die Calibre-Spalte wird nur angezeigt. Die Auswahl folgt dem
@@ -322,87 +150,84 @@ class InventoryDialog(QDialog):
         self.rows = sorted(self.rows, key=comparison_sort_key)
 
     def _build_header(self, layout):
-        intro = QLabel(self.INTRO_TEXT)
-        intro.setWordWrap(True)
-        layout.addWidget(intro)
-
+        heading = QLabel(self.TITLE_TEXT)
+        heading.setToolTip(self.INTRO_TIP)
+        scale_font(heading, 1.25, bold=True)
+        layout.addWidget(heading)
         self.summary = QLabel()
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
-
         count = int(self.options.get("automatic") or 0)
         note = ("Serien werden als Sammlungen in tolino übernommen (%d offen)." % count
                 if count else "")
+        if not note and any(not row["read"].known for row in self.rows):
+            note = 'Lesestatus unbekannt: konnte nicht geladen werden und wird nicht verändert.'
+        if not note and self.options.get("ignore_column") is False:
+            note = ("Spalte %s (Ja/Nein) anlegen: so gekennzeichnete Bücher "
+                    "werden nicht hochgeladen." % TOLINO_IGNORE_COLUMN)
         self.note = QLabel(note)
         self.note.setWordWrap(True)
-        if not self.note.text() and any(
-                not row["read"].known for row in self.rows):
-            self.note.setText('Lesestatus unbekannt: konnte nicht geladen werden und wird nicht verändert.')
-        if not self.note.text() and self.options.get("ignore_column") is False:
-            self.note.setText(
-                "Spalte %s (Ja/Nein) anlegen: so markierte Bücher werden "
-                "nicht hochgeladen." % TOLINO_IGNORE_COLUMN)
+        self.note.setVisible(bool(note))
         layout.addWidget(self.note)
 
     def _build_toolbar(self, layout):
-        helpers = QHBoxLayout()
         self.group_filter = QComboBox()
         for label, key in self.GROUP_FILTERS:
             self.group_filter.addItem(label, key)
-        self.group_filter.setToolTip('Filtert nach Aktion, Cloud-Bestand, Prüfung oder unverändert.')
+        self.group_filter.setToolTip('Filtert nach Aktion, tolino-Bestand, Prüfung oder unverändert.')
         self.group_filter.currentIndexChanged.connect(self._apply_group_filter)
-        self.recommend = QPushButton("Empfohlene Aktionen auswählen")
-        self.recommend.setToolTip('Wählt Upload oder Metadaten für eindeutig zugeordnete Bücher.')
-        self.clear_selection = QPushButton("Auswahl zurücksetzen")
-        self.clear_selection.setToolTip('Setzt alle Auswahlen zurück. Nichts wird verändert.')
-        helpers.addWidget(QLabel("Anzeigen"))
-        helpers.addWidget(self.group_filter)
-        helpers.addWidget(self.recommend)
-        helpers.addWidget(self.clear_selection)
-        helpers.addStretch(1)
-        self.row_actions = QPushButton("Aktionen für markierte Bücher …")
-        self.row_actions.setToolTip('Zeilen mit Strg-/Shift-Klick markieren; alle mit Strg+A.')
-        helpers.addWidget(self.row_actions)
-        layout.addLayout(helpers)
-
-    def _build_table(self, layout):
-        self.table = QTableWidget(0, len(self.HEADERS))
-        self._check_delegate = _CellCheckDelegate(self.table)
-        for column in range(len(self.ACTION_COLUMNS)):
-            self.table.setItemDelegateForColumn(column, self._check_delegate)
-        self.table.setHorizontalHeaderLabels(self.HEADERS)
-        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
-        for index, column in enumerate(self.COLUMNS):
-            self.table.horizontalHeaderItem(index).setToolTip(column.tooltip)
-        # Spaltenkopf-Klick sortiert; QTableWidget-eigenes Sortieren zoege die
-        # Check-Zellen nicht mit -- deshalb baut _rebuild_table neu auf.
-        self._sort_column = 0
-        self._sort_descending = False
-        table_header = self.table.horizontalHeader()
-        table_header.setSortIndicatorShown(True)
-        table_header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
-        table_header.sectionClicked.connect(self._sort_by_column)
-        self.table.itemChanged.connect(self._item_changed)
-        self._rebuild_table(self.rows, resize_columns=True)
-        layout.addWidget(self.table)
+        self.filter_label = QLabel("Anzeigen:")
+        self.recommend = QPushButton("Vorschläge neu anwenden")
+        self.recommend.setToolTip('Setzt Hochladen und Buchangaben für alle geeigneten Bücher auf die Vorschläge zurück. Eigene Auswahlen werden ersetzt.')
+        self.clear_selection = QPushButton("Alle Aktionen zurücksetzen")
+        self.clear_selection.setToolTip('Setzt Hochladen, Buchangaben, Lesestatus und Löschvormerkungen zurück. Gespeicherte Buchzuordnungen bleiben erhalten.')
+        self.solve_button = QPushButton(OPEN_POINTS_TEXT)
+        self.solve_button.setToolTip('Zeigt offene Fälle: Bücher zuordnen, Unterschiede prüfen, doppelte oder weitere tolino-Kopien.')
+        self.row_actions = QPushButton("Aktionen für ausgewählte Bücher …")
+        self.row_actions.setToolTip('Wähle ganze Tabellenzeilen mit Strg-/Shift-Klick aus; Strg+A wählt alle Zeilen.')
+        for button in (self.recommend, self.clear_selection,
+                       self.solve_button, self.row_actions):
+            button.setAutoDefault(False)
+        tools = QHBoxLayout()
+        tools.addWidget(self.filter_label)
+        tools.addWidget(self.group_filter)
+        tools.addSpacing(8)
+        tools.addWidget(self.row_actions)
+        tools.addStretch(1)
+        tools.addWidget(self.solve_button)
+        layout.addLayout(tools)
+        more = QHBoxLayout()
+        more.addWidget(self.recommend)
+        more.addWidget(self.clear_selection)
+        more.addStretch(1)
+        layout.addLayout(more)
+        self.actions_hint = QLabel(ACTION_HINT)
+        self.actions_hint.setWordWrap(True)
+        scale_font(self.actions_hint, 0.9)
+        layout.addWidget(self.actions_hint)
 
     def _build_footer(self, layout):
         self.action_feedback = QLabel()
         self.action_feedback.setWordWrap(True)
+        self.action_feedback.setVisible(False)
         layout.addWidget(self.action_feedback)
-
-        self.technical_toggle = QCheckBox('Technische Details anzeigen (ISBN, tolino-ID, UUID)')
-        self.technical_toggle.setToolTip("Zeigt ISBN, tolino-ID und UUID.")
+        self.technical_toggle = QCheckBox('Technische Details')
+        self.technical_toggle.setToolTip("Zeigt ISBN, tolino-ID und UUID als zusätzliche Spalten.")
         self.technical_toggle.toggled.connect(self._toggle_technical_columns)
         layout.addWidget(self.technical_toggle)
         self._apply_technical_visibility()
-
+        layout.addWidget(divider())
         buttons = QHBoxLayout()
-        self.confirm = QPushButton("Synchronisierung starten")
+        self.confirm = QPushButton(SYNC_BUTTON_TEXT)
         self.confirm.setToolTip("Überträgt die ausgewählten Änderungen.")
-        cancel = QPushButton("Abbrechen")
-        cancel.setToolTip("Schliesst den Vergleich, ohne Änderungen.")
+        self.confirm.setMinimumHeight(36)
+        self.confirm.setDefault(True)
+        scale_font(self.confirm, 1.05, bold=True)
+        cancel = QPushButton("Schliessen")
+        cancel.setAutoDefault(False)
+        cancel.setToolTip(
+            "Schliesst den Vergleich ohne Synchronisierung. Nicht übertragene "
+            "Auswahlen gehen verloren; gespeicherte Zuordnungen bleiben erhalten.")
         self.confirm.clicked.connect(self.accept)
         cancel.clicked.connect(self.reject)
         buttons.addWidget(self.confirm)
@@ -412,7 +237,36 @@ class InventoryDialog(QDialog):
         self.recommend.clicked.connect(self.apply_recommended)
         self.clear_selection.clicked.connect(self.clear_all_selection)
         self.row_actions.clicked.connect(self.choose_row_action)
+        self.solve_button.clicked.connect(self.solve_uncertain)
         self._update_summary()
+
+    def _build_table(self, layout):
+        self.table = QTableWidget(0, len(self.HEADERS))
+        self._check_delegate = _CellCheckDelegate(self.table)
+        for column in range(len(self.ACTION_COLUMNS)):
+            self.table.setItemDelegateForColumn(column, self._check_delegate)
+        self.table.setHorizontalHeaderLabels(self.HEADERS)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.table.verticalHeader().setVisible(False)
+        for index, column in enumerate(self.COLUMNS):
+            self.table.horizontalHeaderItem(index).setToolTip(column.tooltip)
+        # Spaltenkopf-Klick sortiert; QTableWidget-eigenes Sortieren zoege die
+        # Check-Zellen nicht mit -- deshalb baut _rebuild_table neu auf.
+        self._sort_column = 0
+        self._sort_descending = False
+        table_header = self.table.horizontalHeader()
+        scale_font(table_header, bold=True)
+        table_header.setSortIndicatorShown(True)
+        table_header.setSortIndicator(0, Qt.SortOrder.AscendingOrder)
+        table_header.sectionClicked.connect(self._sort_by_column)
+        self.table.itemChanged.connect(self._item_changed)
+        self._rebuild_table(self.rows, resize_columns=True)
+        layout.addWidget(self.table, 1)
 
     def _toggle_technical_columns(self, visible):
         self._technical_visible = bool(visible)
@@ -422,10 +276,46 @@ class InventoryDialog(QDialog):
         for column in self.TECHNICAL_COLUMNS:
             self.table.setColumnHidden(column, not self._technical_visible)
 
+    @staticmethod
+    def _is_conflict_row(row):
+        """Konflikt per ISBN/Titel mit genau einer sichtbaren tolino-Kopie."""
+        return (row.get("book_id") is not None
+                and row.get("status") == "review"
+                and row.get("match_reason") == "conflict"
+                and bool(str(row.get("tolino_id") or "").strip()))
+
+    def _confirm_conflict_choice(self, row, key):
+        """Zuordnung eines Konflikts vor der Auswahl sichern.
+
+        Wie in «Bücher prüfen»: ohne gespeicherte Zuordnung fehlte dem
+        Upload die alte Kopie und Buchangaben hätten kein Ziel.
+        """
+        book_uuid = valid_book_uuid(row.get("uuid"))
+        tolino_id = str(row.get("tolino_id") or "").strip()
+        if not book_uuid or not tolino_id:
+            return False
+        if self.on_pair is not None and not self.on_pair(
+                book_uuid, row.get("book_id"), tolino_id):
+            QMessageBox.warning(
+                self, "Nicht gespeichert",
+                "Die Zuordnung konnte nicht gespeichert werden. Bitte erneut "
+                "versuchen. Es wurde nichts geändert.")
+            return False
+        if key == "upload":
+            apply_upload_row(row)
+        else:
+            apply_metadata_row(row)
+        return True
+
     def _choice_changed(self, row_index, column):
         row = self.rows[row_index]
         key = self.ACTION_KEYS[column]
         checked = self.table.item(row_index, column).checkState() == Qt.CheckState.Checked
+        if (checked and key in ("upload", "metadata")
+                and self._is_conflict_row(row)
+                and not self._confirm_conflict_choice(row, key)):
+            self._set_check_quietly(row_index, column, False)
+            return
         if key == "read":
             row["read"].chosen = checked
         else:
@@ -446,71 +336,11 @@ class InventoryDialog(QDialog):
         if column in range(len(self.ACTION_COLUMNS)):
             self._choice_changed(item.row(), column)
 
-    def clear_all_selection(self):
-        """Auswahl und Löschmarkierungen in einem Schritt zurücksetzen."""
-        for row in self.rows:
-            _CLOUD_DELETE_SPECS[_CLEAR_CLOUD].action(row)
-            row["upload"] = row["metadata"] = False
-            state = row["read"]
-            state.chosen = state.cloud
-        self._rebuild_table(self.rows)
-
-    def apply_recommended(self):
-        """Die vorgeschlagenen Aktionen für alle Zeilen auswählen.
-
-        Zeilen und Zellen bleiben synchron. Der Lesestatus bleibt bei
-        Empfehlungen unverändert; zum Löschen markierte Zeilen unberührt.
-        """
-        for index, row in enumerate(self.rows):
-            caps = row_capabilities(row)
-            if not caps["usable"]: continue
-            wanted = tuple(self.default_actions(row))
-            for key, wanted_value in zip(self.ACTION_KEYS[:2], wanted):
-                self._set_row_choice(index, key, bool(wanted_value) and caps[key], caps)
-        self._update_summary()
-
-    def automatic_actions_enabled(self):
-        """Tun Automatiken ohne Auswahl WIRKLICH etwas?
-
-        Eine eingeschaltete Option ist noch keine Aktion: nur der explizite
-        Plan-Zähler beschreibt offene Sammlungszuordnungen. Fehlt er, wird
-        keine unbelegte automatische Arbeit angenommen.
-        """
-        try:
-            return int(self.options.get("automatic") or 0) > 0
-        except (TypeError, ValueError):
-            return False
-
-    def selected_cloud_deletions(self):
-        """(UUID, tolino-ID, Titel) der zum Löschen markierten Cloud-Kopien."""
-        return [(str(row.get("uuid") or ""), str(row["tolino_id"]),
-                 str(row.get("title") or ""))
-                for row in self.rows
-                if _IS_DELETED(row) and row_capabilities(row)["delete"]]
-
-    def _selected_book_ids(self, key):
-        return {row['book_id'] for row in self.rows if row.get(key) and row_capabilities(row).get(key)}
-
-    def selected_read_changes(self):
-        """(tolino-ID, Calibre-Nr., gelesen?, UUID) der offenen Änderungen.
-
-        Die Zeile kennt Cloud-Stand und Auswahl; übertragen wird nur die
-        Abweichung. Calibre-Nummer und UUID wandern mit, damit der bestätigte
-        Stand im richtigen Konto-State landet und in die Spalte #tolino_read
-        gespiegelt werden kann.
-        """
-        changes = []
-        for row in self.rows:
-            state = row["read"]
-            if not row_capabilities(row)["read"] or not state.changed: continue
-            changes.append((str(row['tolino_id']), row.get('book_id'), state.chosen, str(row.get('uuid') or '')))
-        return changes
-
-    def _marked_rows(self, empty_title=None, empty_text=None, predicate=None):
+    def _marked_rows(self, empty_title=None, empty_messages=None, predicate=None):
         marked = _selected_rows(self.table)
         if not marked:
-            QMessageBox.information(self, "Aktionen für markierte Bücher",
-                  "Markiere zuerst mindestens ein Buch in der Tabelle. "
+            QMessageBox.information(self, "Aktionen für ausgewählte Bücher",
+                  "Wähle zuerst mindestens ein Buch in der Tabelle aus. "
                   "Mehrere Bücher wählst du mit Strg-/Shift-Klick aus.")
             return []
         # Ein Gruppenfilter blendet nur Tabellenzeilen aus; die Auswahl kann
@@ -520,70 +350,32 @@ class InventoryDialog(QDialog):
                 if 0 <= index < len(self.rows)
                 and not self.table.isRowHidden(index)]
         if predicate is not None and rows:
+            count = len(rows)
             rows = [(index, row) for index, row in rows if predicate(row)]
-            if not rows and empty_text:
-                QMessageBox.information(self, empty_title, empty_text)
+            if not rows and empty_messages:
+                singular, many = empty_messages
+                QMessageBox.information(self, empty_title,
+                                        singular if count == 1 else many)
         return rows
-
-    def choose_row_action(self):
-        """Eine Stelle für alle Aktionen auf markierte Zeilen.
-
-        Aktionen für markierte Bücher sind hier zusammengefasst; auch Upload,
-        Metadaten und Lesestatus sind verfügbar.
-        """
-        marked = self._marked_rows()
-        if not marked: return
-        menu = QMenu(self)
-        actions = {}
-        for label, method, args, predicate in self.ROW_ACTIONS:
-            if not any(predicate(row) for _index, row in marked): continue
-            actions[menu.addAction(label)] = (method, args)
-        position = self.row_actions.mapToGlobal(self.row_actions.rect().bottomLeft())
-        chosen = menu.exec(position)
-        handler = actions.get(chosen)
-        if handler is None: return
-        method, args = handler
-        getattr(self, method)(*args)
-
-    def set_column_for_marked_rows(self, key, value, summary):
-        """Eine Spalte für alle markierten Zeilen setzen.
-
-        Dieselbe Wirkung wie die Auswahl je Zeile, nur für viele auf einmal:
-        passt die Spalte nicht zur Zeile, wird sie gezählt und ausgelassen.
-        Geschrieben wird weiterhin erst mit «Synchronisierung starten».
-        """
-        marked = self._marked_rows()
-        if not marked: return
-        changed = sum(
-            self._set_row_choice(index, key, bool(value), caps)
-            for index, row in marked
-            if (caps := row_capabilities(row)).get(key))
-        skipped = len(marked) - changed
-        self._update_summary()
-        if not changed:
-            self.action_feedback.setText("")
-            count = skipped or len(marked)
-            QMessageBox.information(self, "Nichts geändert",
-                  "Nichts geändert: %d markierte %s %s."
-                  % (count, plural(count, "Buch", "Bücher"), summary))
-            return
-        feedback = "%s für %d von %d markierten Büchern%s." % (
-            self.ACTION_LABELS.get((key, bool(value)), "Aktion ausgeführt"),
-            changed, len(marked), "; %d übersprungen" % skipped if skipped else "")
-        self.action_feedback.setText(feedback)
 
     def _set_row_choice(self, index, key, value, caps=None):
         self._fill_remaining_rows()
         row = self.rows[index]
         caps = row_capabilities(row) if caps is None else caps
         if not caps.get(key): return False
+        converted = False
+        if (value and key in ("upload", "metadata")
+                and self._is_conflict_row(row)):
+            if not self._confirm_conflict_choice(row, key):
+                return False
+            converted = True
         column = self.ACTION_KEYS.index(key)
         if key == "read":
             state = row["read"]
             if state.chosen == bool(value): return False
             state.chosen = bool(value)
         else:
-            if bool(row.get(key)) == bool(value): return False
+            if not converted and bool(row.get(key)) == bool(value): return False
             row[key] = bool(value)
         self._set_check_quietly(index, column, bool(value))
         return True
@@ -608,14 +400,12 @@ class InventoryDialog(QDialog):
         ignored = bool(row.get("ignored"))
         delete_cloud = _IS_DELETED(row)
         disabled_tooltips = {
-            "upload": ("Nur in tolino – es gibt keine Calibre-Datei zum "
-                       "Hochladen." if not has_book else
-                       "Kein Buchformat aus den Upload-Formaten vorhanden."),
-            "metadata": ("Nur in Calibre – es gibt in tolino nichts zu "
-                         "aktualisieren." if has_book else
-                         "Kein Calibre-Buch – nichts zu aktualisieren."),
-            "read": ("Lesestatus unbekannt – nicht geladen." if in_cloud else
-                     "Geht erst, wenn das Buch in tolino liegt."),
+            "upload": (DISABLED_TIPS["upload_no_book"] if not has_book
+                       else action_tip("upload", "disabled")),
+            "metadata": (DISABLED_TIPS["metadata_no_cloud"] if has_book
+                         else DISABLED_TIPS["metadata_no_book"]),
+            "read": (DISABLED_TIPS["read_unknown"] if in_cloud
+                     else DISABLED_TIPS["read_no_cloud"]),
         }
         for column, key in enumerate(self.ACTION_KEYS):
             enabled = caps[key]
@@ -631,11 +421,10 @@ class InventoryDialog(QDialog):
                 flags &= ~Qt.ItemFlag.ItemIsEnabled
             item.setFlags(flags)
             # Eine deaktivierte Aktion nie angehakt zeigen -- sonst sähe eine
-            # ignorierte oder zum Löschen markierte Zeile ausgewählt aus.
+            # ignorierte oder für die Löschung vorgemerkte Zeile ausgewählt aus.
             item.setCheckState(Qt.CheckState.Checked if row_choice(row, key) and enabled else Qt.CheckState.Unchecked)
-            if (key == "upload" and row.get("match_reason") in
-                    ("title_only", "ambiguous")):
-                tooltip = "Kann ein Duplikat erzeugen."
+            if key == "upload" and row.get("match_reason") in ("title_only", "ambiguous"):
+                tooltip = DISABLED_TIPS["upload_duplicate"]
             item.setToolTip(
                 self.IGNORED_TOOLTIP if ignored
                 else tooltip if enabled
@@ -644,33 +433,29 @@ class InventoryDialog(QDialog):
             self.table.setItem(row_index, column, item)
 
     def _row_display_values(self, row, has_book, in_cloud):
-        explanation = str(row.get("explanation", "") or "")
+        notes = [str(row.get("explanation", "") or "")]
         if in_cloud and not row["read"].known:
-            explanation = (explanation + " Lesestatus unbekannt.").strip()
+            notes.append("Lesestatus unbekannt.")
         elif in_cloud and has_book and row.get("read_column"):
             local = row["read"].local
-            note = ("Calibre-Lesestatus: leer." if local is None
-                    else "Calibre-Lesestatus: %s." % (
-                        "gelesen" if local else "ungelesen"))
-            explanation = (explanation + " " + note).strip()
+            notes.append("Calibre-Lesestatus: leer." if local is None
+                         else "Calibre-Lesestatus: %s." % (
+                             "gelesen" if local else "ungelesen"))
         if _IS_DELETED(row):
-            explanation = (explanation + " Wird beim Start aus tolino gelöscht.").strip()
+            notes.append("Wird beim Synchronisieren aus tolino gelöscht.")
         progress = row.get("progress")
-        progress_text = (progress.text if progress is not None else "")
         return (
-            "✓" if has_book else "",
-            "✓" if in_cloud else "",
-            row.get("title", ""), row.get("authors", ""), explanation,
-            progress_text,
+            "Ja" if has_book else "", "Ja" if in_cloud else "",
+            row.get("title", ""), row.get("authors", ""),
+            " ".join(part for part in notes if part),
+            progress.text if progress is not None else "",
             row.get("isbn", ""), row.get("tolino_id", ""), row.get("uuid", ""),
         )
 
     def _rebuild_table(self, rows, resize_columns=False):
-        import time
         _timing = os.environ.get("TOLINO_TIMING")
         _started = time.perf_counter()
         self.table.setUpdatesEnabled(False)
-        self._syncing_checks = True
         try:
             self.rows = list(rows)
             self.table.setRowCount(0)
@@ -697,36 +482,44 @@ class InventoryDialog(QDialog):
         finally:
             # Auch ein Fehler beim Aufbau darf die Tabelle nicht dauerhaft
             # unsichtbar lassen (setUpdatesEnabled bleibt sonst aus).
-            self._syncing_checks = False
             self.table.setUpdatesEnabled(True)
         self._update_summary()
 
-    LAZY_INITIAL_ROWS = 400
-    LAZY_CHUNK = 400
-
     def _fill_rows(self, count):
-        end = min(len(self.rows), self._next_row + count)
-        for row_index in range(self._next_row, end):
-            row = self.rows[row_index]
-            has_book = row.get("book_id") is not None
-            in_cloud = bool(row.get("tolino_id"))
-            self._build_action_items(row_index, row, has_book, in_cloud)
-            values = self._row_display_values(row, has_book, in_cloud)
-            for column, value in enumerate(values, len(self.ACTION_COLUMNS)):
-                self.table.setItem(
-                    row_index, column, QTableWidgetItem(str(value or '')))
-        self._next_row = end
+        """Zeilen fuellen, ohne jede Zelle als Benutzeränderung zu werten.
+
+        Qt meldet `setItem` als `itemChanged`; ohne den Schutz schriebe der
+        Rueckruf den angezeigten Haken jeder Zeile in die Auswahl zurueck und
+        liefe fuer jede Aktionszelle durch die Zusammenfassung aller Zeilen.
+        Der Schutz gehoert hierher, damit auch das Nachfuellen ihn hat.
+        """
+        previous = self._syncing_checks
+        self._syncing_checks = True
+        try:
+            end = min(len(self.rows), self._next_row + count)
+            for row_index in range(self._next_row, end):
+                row = self.rows[row_index]
+                has_book = row.get("book_id") is not None
+                in_cloud = bool(row.get("tolino_id"))
+                self._build_action_items(row_index, row, has_book, in_cloud)
+                values = self._row_display_values(row, has_book, in_cloud)
+                for column, value in enumerate(values, len(self.ACTION_COLUMNS)):
+                    text = str(value or '')
+                    item = QTableWidgetItem(text)
+                    if text:
+                        item.setToolTip(text)
+                    self.table.setItem(row_index, column, item)
+            self._next_row = end
+        finally:
+            self._syncing_checks = previous
 
     def _fill_remaining_rows(self):
         """Vor Sammelaktionen alle Zeilen fuellen, damit keine Zelle fehlt."""
         if self._next_row >= len(self.rows): return
-        previous = self._syncing_checks
         self.table.setUpdatesEnabled(False)
-        self._syncing_checks = True
         try:
             self._fill_rows(len(self.rows))
         finally:
-            self._syncing_checks = previous
             self.table.setUpdatesEnabled(True)
 
     def _fill_more_rows(self):
@@ -743,18 +536,16 @@ class InventoryDialog(QDialog):
     def _size_columns(self):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(self.HINT_COLUMN, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(self.TITLE_COLUMN, QHeaderView.ResizeMode.Interactive)
-        header.resizeSection(self.TITLE_COLUMN, 160)
-        header.setSectionResizeMode(self.AUTHORS_COLUMN, QHeaderView.ResizeMode.Interactive)
-        header.resizeSection(self.AUTHORS_COLUMN, 90)
-        # Aktions- und Ortsmarkierungen brauchen nur das Kästchen; die
-        # Kopfzeile «Metadaten» braucht etwas mehr Platz.
+        interactive = QHeaderView.ResizeMode.Interactive
         for column in range(self.TITLE_COLUMN):
-            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+            header.setSectionResizeMode(column, interactive)
             header.resizeSection(column, 80)
-        header.resizeSection(self.ACTION_KEYS.index("metadata"), 100)
-        # Nach einem Neuaufbau gilt sonst wieder die schmale Standardbreite,
-        # bis das Fenster erneut in der Grösse verändert wird.
+        for key, width in (("upload", 100), ("metadata", 120), ("read", 100)):
+            header.resizeSection(self.ACTION_KEYS.index(key), width)
+        for column, width in ((self.TITLE_COLUMN, 160),
+                              (self.AUTHORS_COLUMN, 90)):
+            header.setSectionResizeMode(column, interactive)
+            header.resizeSection(column, width)
         self._fit_title_column()
 
     def _fit_title_column(self):
@@ -764,14 +555,15 @@ class InventoryDialog(QDialog):
                     if column not in (self.TITLE_COLUMN, self.HINT_COLUMN))
         available = self.table.viewport().width() - fixed
         if available > 0:
-            header.resizeSection(self.TITLE_COLUMN, max(120, available * 2 // 3))
+            # Titel und Hinweis teilen sich den freien Platz gleichmässig.
+            header.resizeSection(self.TITLE_COLUMN, max(140, available // 2))
 
     def showEvent(self, event):
-        QDialog.showEvent(self, event)
+        super().showEvent(event)
         self._fit_title_column()
 
     def resizeEvent(self, event):
-        QDialog.resizeEvent(self, event)
+        super().resizeEvent(event)
         self._fit_title_column()
 
     def _apply_group_filter(self, *_args):
@@ -779,66 +571,6 @@ class InventoryDialog(QDialog):
         for index, row in enumerate(self.rows):
             visible = selected is None or row.get("group") == selected
             self.table.setRowHidden(index, not visible)
-
-    def _selection_counts(self):
-        uploads = metadata = 0
-        marked_read = marked_unread = deletions = undecided = 0
-        for row in self.rows:
-            # `group` traegt nur die Werte aus `comparison_group` bzw.
-            # "ignored"; die Statusnamen aus «zu pruefen» kommen hier nie an.
-            if row.get("group") == "review":
-                undecided += 1
-            caps = row_capabilities(row)
-            if caps["delete"] and _IS_DELETED(row):
-                deletions += 1
-            if caps["upload"] and row.get("upload"):
-                uploads += 1
-            if caps["metadata"] and row.get("metadata"):
-                metadata += 1
-            if not caps["read"]: continue
-            state = row["read"]
-            if not state.changed: continue
-            if state.chosen:
-                marked_read += 1
-            else:
-                marked_unread += 1
-        work = uploads + metadata + marked_read + marked_unread + deletions
-        return {"uploads": uploads, "metadata": metadata,
-                "read": marked_read, "unread": marked_unread,
-                "deletions": deletions, "undecided": undecided,
-                "work": work}
-
-    def _update_summary(self, *_args):
-        counts = self._selection_counts()
-        uploads = counts["uploads"]
-        metadata = counts["metadata"]
-        marked_read = counts["read"]
-        marked_unread = counts["unread"]
-        deletions = counts["deletions"]
-        changes = marked_read + marked_unread
-        summary = self.summary
-        if summary is not None:
-            summary_text = (
-                "Ausgewählt: %d %s · %d Metadaten · %d Lesestatus"
-                % (uploads, plural(uploads, "Upload", "Uploads"),
-                   metadata, changes))
-            if changes:
-                summary_text += ' (davon %d gelesen, %d ungelesen)' % (marked_read, marked_unread)
-            if deletions:
-                summary_text += ' · %d %s' % (deletions, plural(deletions, 'Löschung', 'Löschungen'))
-            undecided = counts["undecided"]
-            if undecided:
-                summary_text += (
-                    " · %d %s unklar («Zu prüfen», nicht vorausgewählt)"
-                    % (undecided, plural(undecided, "Buch", "Bücher")))
-            summary.setText(summary_text)
-        confirm = self.confirm
-        if confirm is not None:
-            total = counts["work"]
-            confirm.setText('Synchronisierung starten (%d)' % total if total else 'Synchronisierung starten')
-            confirm.setEnabled(total > 0 or self.automatic_actions_enabled())
-
-    # --- Cloud actions on the currently selected table row ---------------
 
     def _selected_row(self):
         selected = _selected_rows(self.table)
@@ -856,124 +588,6 @@ class InventoryDialog(QDialog):
         if row_index >= len(self.rows): return None
         return self.rows[row_index]
 
-    def _set_action_busy(self, busy, text=""):
-        if not busy: self._call_thread = None
-        _set_enabled(self, ("table", "confirm"), not busy)
-        if busy:
-            self.summary.setText(text or "Verbindung zu tolino …")
-        else:
-            self._update_summary()
-
-    def download_selected(self):
-        row = self._selected_row()
-        if row is None: return
-        tolino_id = row.get("tolino_id")
-        if not tolino_id:
-            QMessageBox.information(self, "Buch nicht in tolino vorhanden",
-                  "Dieses Buch kann nicht aus tolino heruntergeladen werden, "
-                  "weil es im ausgewählten Konto nicht vorhanden ist.")
-            return
-        # Erst den Speicherort erfragen, dann laden: ein Abbruch im
-        # Dateidialog soll keinen Download ausloesen.
-        title = str(row.get("title") or "tolino-book")
-        title = re.sub(r'[\\/:*?"<>|]', "_", title).strip(" .") or "tolino-book"
-        suggested = title + ".epub"
-        path, _ = QFileDialog.getSaveFileName(self, 'Buch speichern', suggested, 'EPUB (*.epub);;PDF (*.pdf)')
-        if not path: return
-        self._download_path = path
-        if self._call_thread is not None: return
-        self._set_action_busy(True, "Buchdatei wird aus tolino geladen …")
-
-        def download():
-            if self._cached_client is None:
-                if self.client_factory is None: raise RuntimeError("Keine Anmeldung verfügbar.")
-                self._cached_client = self.client_factory()
-            return self._cached_client.download(tolino_id)
-
-        start_call(self, download, self._download_finished, self._download_failed)
-
-    @gui_guard
-    def _download_finished(self, result):
-        path = self._download_path
-        self._set_action_busy(False)
-        data = bytes(result or b"")
-        # Dateiendung an den gelieferten Inhalt anpassen (EPUB/PDF).
-        target = str(path)
-        if target.casefold().endswith(".epub") and data[:4] == b"%PDF":
-            target = target[:-5] + ".pdf"
-        if target.casefold().endswith(".pdf") and data[:4] == b"PK\x03\x04":
-            target = target[:-4] + ".epub"
-        if target != path:
-            # Im Sandbox-Portal ist nur der im Dateidialog freigegebene Pfad
-            # schreibbar. Ein nachtraegliches Umbenennen schriebe daneben und
-            # meldete trotzdem Erfolg: hier den richtigen Namen bestaetigen
-            # lassen, damit die Datei wirklich dort landet.
-            target, _ = QFileDialog.getSaveFileName(
-                self, 'Buch speichern', target,
-                'EPUB (*.epub);;PDF (*.pdf)')
-            if not target:
-                info_dialog(self, 'Nicht gespeichert',
-                            'Es wurde nichts gespeichert.',
-                            show=True, show_copy_button=False)
-                return
-        if os.path.exists(target):
-            # Eine vorhandene Datei darf nicht ohne Rueckfrage ersetzt werden.
-            buttons = QMessageBox.StandardButton
-            answer = QMessageBox.question(
-                self, "Datei überschreiben",
-                "Die Datei\n%s\nexistiert bereits. Überschreiben?" % target,
-                buttons.Yes | buttons.No, buttons.No)
-            if answer != buttons.Yes:
-                info_dialog(self, 'Nicht gespeichert', 'Es wurde nichts gespeichert.', show=True, show_copy_button=False)
-                return
-        path = target
-        try:
-            with open(path, "wb") as handle:
-                handle.write(data)
-        except OSError as exc:
-            # Der rohe Errno-Text ist englisch; im Fenster steht der Grund
-            # auf Deutsch, die technische Ursache bleibt im Calibre-Log.
-            log_warning("Speichern nach %r fehlgeschlagen: %s"
-                        % (path, sanitize_error(exc)))
-            message = ("Der Speicherort ist nicht beschreibbar. Bitte einen "
-                       "anderen Ordner wählen.")
-            error_dialog(self, "Speichern fehlgeschlagen", message, show=True)
-            return
-        info_dialog(self, 'Buch gespeichert', 'Gespeichert unter: %s' % path, show=True, show_copy_button=False)
-
-    @gui_guard
-    def _download_failed(self, exc):
-        self._set_action_busy(False)
-        self._cached_client = None
-        error_dialog(
-            self, "Cloud-Download fehlgeschlagen",
-            "Der Download ist fehlgeschlagen. Details stehen im Calibre-Log."
-            "\n\n" + report_error(exc, "Download"), show=True)
-
-    def delete_marked_from_cloud(self):
-        """Markierte Cloud-Kopien zum Löschen vormerken.
-
-        Gelöscht wird erst mit «Synchronisierung starten»; dort werden die
-        konkreten Titel noch einmal bestätigt. Die Calibre-Bücher und ihre
-        Dateien bleiben unangetastet.
-        """
-        self._cloud_delete(_DELETE_CLOUD)
-
-    def clear_cloud_delete_for_marked_rows(self):
-        """Löschmarkierung der markierten Zeilen wieder aufheben."""
-        self._cloud_delete(_CLEAR_CLOUD)
-
-    def _cloud_delete(self, method):
-        """Löschmarkierungsaktion aus ihrem Deskriptor ausführen."""
-        spec = _CLOUD_DELETE_SPECS[method]
-        rows = self._marked_rows(spec.title, spec.message, spec.predicate)
-        if rows:
-            marked = {id(row) for _index, row in rows}
-            for _index, row in rows:
-                spec.action(row)
-            self._rebuild_table(self.rows)
-            self._reselect(marked)
-
     def _reselect(self, marked):
         """Auswahl nach dem Neuaufbau erhalten.
 
@@ -990,3 +604,188 @@ class InventoryDialog(QDialog):
             if id(row) in marked:
                 model.select(
                     self.table.model().index(index, self.TITLE_COLUMN), flags)
+
+    def solve_uncertain(self):
+        """Dialog «Bücher prüfen» öffnen und die Tabelle aktualisieren."""
+        self._fill_remaining_rows()
+        dialog = ProblemDialog(self.rows, on_pair=self.on_pair, parent=self,
+                               on_ignore=self.on_ignore,
+                               client_source=self.downloads.source)
+        feedback = ""
+        try:
+            dialog.exec()
+            feedback = dialog.feedback.text()
+        finally:
+            dialog.deleteLater()
+        self._rebuild_table(self.rows)
+        if feedback:
+            self._feedback.show(feedback)
+
+    def clear_all_selection(self):
+        """Auswahl und Löschmarkierungen in einem Schritt zurücksetzen."""
+        for row in self.rows:
+            _CLOUD_DELETE_SPECS[_CLEAR_CLOUD].action(row)
+            row["upload"] = row["metadata"] = False
+            state = row["read"]
+            state.chosen = state.cloud
+        self._rebuild_table(self.rows)
+
+    def apply_recommended(self):
+        """Die vorgeschlagenen Aktionen für alle Zeilen auswählen.
+
+        Zeilen und Zellen bleiben synchron. Der Lesestatus bleibt bei
+        Empfehlungen unverändert; für die Löschung vorgemerkte Zeilen unberührt.
+        """
+        for index, row in enumerate(self.rows):
+            caps = row_capabilities(row)
+            if not caps["usable"]: continue
+            wanted = tuple(self.default_actions(row))
+            for key, wanted_value in zip(self.ACTION_KEYS[:2], wanted):
+                self._set_row_choice(index, key, bool(wanted_value) and caps[key], caps)
+        self._update_summary()
+
+    def automatic_actions_enabled(self):
+        """Tun Automatiken ohne Auswahl WIRKLICH etwas?
+
+        Eine eingeschaltete Option ist noch keine Aktion: nur der explizite
+        Plan-Zähler beschreibt offene Sammlungszuordnungen. Fehlt er, wird
+        keine unbelegte automatische Arbeit angenommen.
+        """
+        try:
+            return int(self.options.get("automatic") or 0) > 0
+        except (TypeError, ValueError):
+            return False
+
+    def selected_cloud_deletions(self):
+        """(UUID, tolino-ID, Titel) der für die Löschung vorgemerkten tolino-Kopien."""
+        return [(str(row.get("uuid") or ""), str(row["tolino_id"]),
+                 str(row.get("title") or ""))
+                for row in self.rows
+                if _IS_DELETED(row) and row_capabilities(row)["delete"]]
+
+    def _selected_book_ids(self, key):
+        return {row['book_id'] for row in self.rows if row.get(key) and row_capabilities(row).get(key)}
+
+    def selected_read_changes(self):
+        """(tolino-ID, Calibre-Nr., gelesen?, UUID) der offenen Änderungen.
+
+        Die Zeile kennt Cloud-Stand und Auswahl; übertragen wird nur die
+        Abweichung. Calibre-Nummer und UUID wandern mit, damit der bestätigte
+        Stand im richtigen Konto-State landet und in die Spalte #tolino_read
+        gespiegelt werden kann.
+        """
+        changes = []
+        for row in self.rows:
+            state = row["read"]
+            if not row_capabilities(row)["read"] or not state.changed: continue
+            changes.append((str(row['tolino_id']), row.get('book_id'), state.chosen, str(row.get('uuid') or '')))
+        return changes
+
+    def choose_row_action(self):
+        """Eine Stelle für alle Aktionen auf ausgewählte Zeilen.
+
+        Aktionen für ausgewählte Bücher sind hier zusammengefasst; auch
+        Hochladen, Buchangaben und Lesestatus sind verfügbar.
+        """
+        marked = self._marked_rows()
+        if not marked: return
+        menu = QMenu(self)
+        actions = {}
+        for label, method, args, predicate in self.ROW_ACTIONS:
+            if not any(predicate(row) for _index, row in marked): continue
+            actions[menu.addAction(label)] = (method, args)
+        position = self.row_actions.mapToGlobal(self.row_actions.rect().bottomLeft())
+        chosen = menu.exec(position)
+        handler = actions.get(chosen)
+        if handler is None: return
+        method, args = handler
+        getattr(self, method)(*args)
+
+    def set_column_for_marked_rows(self, key, value):
+        """Eine Spalte für alle ausgewählten Zeilen setzen.
+
+        Dieselbe Wirkung wie die Auswahl je Zeile, nur für viele auf einmal:
+        passt die Spalte nicht zur Zeile, wird sie gezählt und ausgelassen.
+        Geschrieben wird weiterhin erst mit «Änderungen synchronisieren».
+        """
+        marked = self._marked_rows()
+        if not marked: return
+        changed = sum(
+            self._set_row_choice(index, key, bool(value), caps)
+            for index, row in marked
+            if (caps := row_capabilities(row)).get(key))
+        skipped = len(marked) - changed
+        self._update_summary()
+        feedback_template, empty = self.ACTION_TEXT[(key, bool(value))]
+        if not changed:
+            self._feedback.show("")
+            singular, many = empty
+            QMessageBox.information(self, "Nichts geändert",
+                                    singular if len(marked) == 1 else many)
+            return
+        skipped_note = "; %d übersprungen" % skipped if skipped else ""
+        self._feedback.show(
+            feedback_template % (changed, len(marked), skipped_note))
+
+    def _update_summary(self, *_args):
+        scan = _scan_rows(self.rows, include_counts=True)
+        counts, cases = scan.counts, scan.cases
+        uploads, metadata = counts["uploads"], counts["metadata"]
+        marked_read, marked_unread = counts["read"], counts["unread"]
+        deletions = counts["deletions"]
+        changes, total = marked_read + marked_unread, counts["work"]
+        open_points = _open_case_count(cases)
+        if self.summary is not None:
+            books = len(self.rows)
+            parts = [
+                "%d %s" % (books, plural(books, "Buch", "Bücher")),
+                "%d %s ausgewählt" % (total, plural(total, "Änderung", "Änderungen")),
+            ]
+            if open_points:
+                parts.append("%d %s" % (
+                    open_points,
+                    plural(open_points, "offener Punkt", "offene Punkte")))
+            self.summary.setText("  ·  ".join(parts))
+            self.summary.setToolTip(
+                "Hochladen: %d · Buchangaben: %d · Lesestatus: %d "
+                "(davon %d gelesen, %d ungelesen) · Löschungen: %d"
+                % (uploads, metadata, changes, marked_read, marked_unread, deletions))
+        solve = getattr(self, "solve_button", None)
+        if solve is not None:
+            solve.setText("%s (%d)" % (OPEN_POINTS_TEXT, open_points)
+                          if open_points else OPEN_POINTS_TEXT)
+            solve.setEnabled(open_points > 0)
+            scale_font(solve, bold=False)
+        if self.confirm is not None:
+            self.confirm.setText("%s (%d)" % (SYNC_BUTTON_TEXT, total)
+                                 if total else SYNC_BUTTON_TEXT)
+            self.confirm.setEnabled(total > 0 or self.automatic_actions_enabled())
+
+    def download_selected(self):
+        row = self._selected_row()
+        if row is not None:
+            return self.downloads.start(row)
+
+    def delete_marked_from_cloud(self):
+        """Ausgewählte tolino-Kopien für die Löschung vormerken.
+
+        Gelöscht wird erst mit «Änderungen synchronisieren»; dort werden die
+        konkreten Titel noch einmal bestätigt. Die Calibre-Bücher und ihre
+        Dateien bleiben unangetastet.
+        """
+        self._cloud_delete(_DELETE_CLOUD)
+
+    def clear_cloud_delete_for_marked_rows(self):
+        """Löschvormerkung der ausgewählten Zeilen wieder aufheben."""
+        self._cloud_delete(_CLEAR_CLOUD)
+
+    def _cloud_delete(self, method):
+        """Löschmarkierungsaktion aus ihrem Deskriptor ausführen."""
+        spec = _CLOUD_DELETE_SPECS[method]
+        rows = self._marked_rows(spec.title, spec.empty, spec.predicate)
+        if rows:
+            marked = {id(row) for _index, row in rows}
+            for _index, row in rows:
+                spec.action(row)
+            self._rebuild_table(self.rows)
+            self._reselect(marked)

@@ -7,7 +7,7 @@ derselben Stelle wie der Produktivcode.
 import contextlib
 import functools
 
-from qt.core import QObject, QThread, pyqtSignal
+from qt.core import QFrame, QObject, QThread, pyqtSignal
 
 
 def _widget_deleted(widget):
@@ -41,13 +41,35 @@ def gui_guard(function):
     return guarded
 
 
+def scale_font(widget, scale=1.0, bold=False):
+    """Systemschrift beibehalten, nur Grösse und Gewicht ableiten."""
+    font = widget.font()
+    if scale != 1.0 and font.pointSizeF() > 0:
+        font.setPointSizeF(font.pointSizeF() * scale)
+    elif scale != 1.0 and font.pixelSize() > 0:
+        font.setPixelSize(max(1, int(font.pixelSize() * scale)))
+    font.setBold(bool(bold))
+    widget.setFont(font)
+    return widget
+
+
+def divider():
+    frame = QFrame()
+    frame.setFrameShape(QFrame.Shape.HLine)
+    frame.setFrameShadow(QFrame.Shadow.Plain)
+    return frame
+
+
 CANCEL_MESSAGE = "Abgebrochen."
 # Beschriftung und Tooltip der beiden Hauptknoepfe: Aufbau und Dashboard
 # teilen sie, damit ein Textwechsel nicht an zwei Stellen nachgezogen wird.
 LOGIN_BUTTON_TEXT = "Bei tolino anmelden"
 LOGIN_BUTTON_TIP = "Öffnet ein Browserfenster zur Anmeldung."
-COMPARE_BUTTON_TEXT = "Bibliothek vergleichen …"
+COMPARE_BUTTON_TEXT = "Calibre mit tolino vergleichen"
 COMPARE_BUTTON_TIP = "Vergleicht deine Calibre-Bibliothek mit tolino."
+# Gemeinsame Beschriftungen: Vergleich, Dialog und Hinweise nennen dieselben Wörter.
+SYNC_BUTTON_TEXT = "Änderungen synchronisieren"
+OPEN_POINTS_TEXT = "Bücher prüfen"
 
 # Ergebnis-Zustände je Operation. "not_started" ist bewusst ein eigener
 # Zustand: nach einem Fehler oder Abbruch darf der Bericht nicht so tun,
@@ -62,7 +84,7 @@ OP_NOT_STARTED = "not_started"
 # Fehlerüberschrift lesen dieselbe Tabelle.
 OUTCOME_FIELDS = (
     ("uploaded", "hochgeladen", True, "upload"),
-    ("metadata", "Metadaten", True, "metadata"),
+    ("metadata", "Buchangaben", True, "metadata"),
     ("read_marked", "als gelesen markiert", True, "read"),
     ("read_unmarked", "als ungelesen markiert", True, "unread"),
     ("collections", "Sammlungen", True, "collection"),
@@ -194,7 +216,7 @@ def _failed_operations(outcome):
 def _skip_followups(outcome):
     """Übersprungene Folgeschritte eines bereits gemeldeten Fehlers.
 
-    Ein fehlgeschlagener Upload lässt seinen Metadatenschritt aus; dessen
+    Ein fehlgeschlagenes Hochladen lässt seinen Metadatenschritt aus; dessen
     «übersprungen» ist keine zweite Störung, sondern die Folge des Fehlers,
     der im Bericht schon einzeln steht.
     """
@@ -203,7 +225,7 @@ def _skip_followups(outcome):
     return sum(1 for item in outcome.get('operations') or ()
                if isinstance(item, dict)
                and item.get('status') == OP_SKIPPED
-               and 'upload fehlgeschlagen' in str(
+               and 'hochladen fehlgeschlagen' in str(
                    item.get('reason') or '').casefold())
 
 

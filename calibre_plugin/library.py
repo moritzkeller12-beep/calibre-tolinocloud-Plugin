@@ -1,10 +1,9 @@
 """Adapters for Calibre library and Qt APIs used by the plugin."""
+import copy
 import hashlib
-import json
 import re
 from collections.abc import Iterable
 
-TOLINO_COLUMN = "#tolino_id"
 # Optionale Ja/Nein-Spalten: #tolino_ignore nimmt Buecher vom Abgleich aus;
 # #tolino_read zeigt den lokalen Lesestatus nur informativ an.
 TOLINO_IGNORE_COLUMN = "#tolino_ignore"
@@ -34,22 +33,6 @@ def library_scope(database):
         text = str(getattr(database, "dbpath", "") or "").strip()
     if not text: return DEFAULT_LIBRARY_SCOPE
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-
-
-def _decode_tolino_ids(value):
-    if isinstance(value, dict):
-        decoded = value
-    elif isinstance(value, str) and value.strip().startswith("{"):
-        try:
-            decoded = json.loads(value)
-        except (TypeError, ValueError):
-            return {}
-    else:
-        return {}
-    if not isinstance(decoded, dict): return {}
-    return {str(name): str(book_id).strip()
-            for name, book_id in decoded.items()
-            if name and isinstance(book_id, (str, int)) and str(book_id).strip()}
 
 
 def _column_available(database, column, datatypes):
@@ -88,11 +71,19 @@ def metadata_ignored(metadata):
 
 # Spalten, die das Plugin benutzt: (Label ohne «#», Anzeigename, Calibre-Typ).
 CUSTOM_COLUMNS = (
-    ("tolino_id", "tolino-ID", "text"),
     ("tolino_read", "Gelesen (tolino)", "bool"),
     ("tolino_progress", "tolino gelesen %", "int"),
     ("tolino_ignore", "Ignoriert (tolino)", "bool"),
 )
+
+# Kurzer Zweck je Spalte fuer die Einstellungen.
+COLUMN_PURPOSES = {
+    "tolino_read": "Zeigt den Lesestatus aus tolino (nur Anzeige).",
+    "tolino_progress": ("Zeigt den Lesefortschritt aus tolino in Prozent "
+                        "(nur Anzeige)."),
+    "tolino_ignore": ("Schliesst Bücher mit «Ja» vom Abgleich und Hochladen "
+                      "aus."),
+}
 
 # Klartext des Calibre-Typs fuer die Oberflaeche (je Spalte ein Knopf).
 COLUMN_KIND_NAMES = {'text': 'Text', 'bool': 'Ja/Nein', 'int': 'Zahl', 'float': 'Zahl'}
@@ -109,6 +100,16 @@ def _library_key(database):
         dbpath = getattr(holder, "dbpath", None)
         if isinstance(dbpath, str) and dbpath: return dbpath
     return id(database)
+
+
+def existing_custom_columns(database):
+    """Labels der Plugin-Spalten, die Calibre fuer diese Bibliothek kennt."""
+    present = set(CREATED_COLUMNS.get(_library_key(database), ()))
+    fields = getattr(database, "field_metadata", None) or {}
+    for label, _name, _datatype in CUSTOM_COLUMNS:
+        if ("#" + label) in fields:
+            present.add(label)
+    return present
 
 
 def create_custom_columns(database, labels=None):
@@ -157,8 +158,7 @@ def column_state(database):
     Lauf reicht es an den Worker weiter und schreibt nur in vorhandene
     Spalten.
     """
-    return {"id": TOLINO_COLUMN in database.field_metadata,
-            "read": bool_column_available(database, TOLINO_READ_COLUMN),
+    return {"read": bool_column_available(database, TOLINO_READ_COLUMN),
             "progress": _column_available(
                 database, TOLINO_PROGRESS_COLUMN, ("int", "float"))}
 
@@ -213,39 +213,47 @@ def update_progress_status(database, updates):
     return _update_column(database, TOLINO_PROGRESS_COLUMN, updates, _progress_value, ('int', 'float'))
 
 
-def update_tolino_ids(database, updates, account_name=None):
-    """Spiegele die IDs dieses Kontos in die gemeinsame Calibre-Spalte.
+# Buchzustand je Konto (Zuordnung und bestätigte Werte) liegt in der
+# Bibliothek selbst: so wandert er mit der Bibliothek und bleibt auf einem
+# anderen Computer erhalten.
+BOOK_STATES_PREF = "tolino_cloud_sync_book_states"
 
-    Fuehrend fuer den Abgleich ist allein der Konto-State; ``#tolino_id``
-    zeigt nur, was dort steht. Die Spalte speichert ausschliesslich die
-    Konto-Zuordnung: ein blanker Wert liesse sich keinem Konto sicher
-    zuordnen und wird durch diesen Schreibvorgang ersetzt.
-    """
-    if not updates or TOLINO_COLUMN not in database.field_metadata: return 0
-    account_name = str(account_name or "").strip()
-    if not account_name: return 0
-    api = database.new_api
-    by_book = {book_id: str(tolino_id or "").strip()
-               for book_id, tolino_id in updates
-               if book_id is not None and api.has_id(book_id)}
-    if not by_book: return 0
-    # Ein Lesezugriff fuer alle Buecher: unveraenderte Zeilen werden nicht
-    # geschrieben, damit das Oeffnen einer Bibliothek nichts anfasst.
-    current = api.all_field_for(TOLINO_COLUMN, list(by_book)) or {}
-    values = {}
-    for book_id, new_id in by_book.items():
-        previous = current.get(book_id)
-        account_ids = _decode_tolino_ids(previous)
-        if new_id:
-            account_ids[account_name] = new_id
-        else:
-            account_ids.pop(account_name, None)
-        encoded = json.dumps(account_ids, ensure_ascii=False, sort_keys=True, separators=(',', ':')) if account_ids else ''
-        if encoded != str(previous or ""):
-            values[book_id] = encoded
-    if not values: return 0
-    api.set_field(TOLINO_COLUMN, values)
-    return len(values)
+
+def _library_pref_api(database):
+    api = getattr(database, "new_api", None)
+    return api if api is not None else database
+
+
+def read_book_states(database):
+    """Alle Buchzustände je Konto aus der Bibliothek lesen (tiefe Kopie)."""
+    api = _library_pref_api(database)
+    pref = getattr(api, "pref", None)
+    if not callable(pref):
+        raise RuntimeError(
+            "Diese Calibre-Version speichert keine Bibliotheks-Einstellungen.")
+    raw = pref(BOOK_STATES_PREF, None)
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(
+            "Der gespeicherte Sync-Stand in der Bibliothek ist ungültig.")
+    states = {}
+    for name, state in raw.items():
+        if not isinstance(name, str) or not name or not isinstance(state, dict):
+            raise ValueError(
+                "Der gespeicherte Sync-Stand in der Bibliothek ist ungültig.")
+        states[name] = copy.deepcopy(state)
+    return states
+
+
+def write_book_states(database, states):
+    """Alle Buchzustände je Konto in der Bibliothek speichern."""
+    api = _library_pref_api(database)
+    set_pref = getattr(api, "set_pref", None)
+    if not callable(set_pref):
+        return False
+    set_pref(BOOK_STATES_PREF, states)
+    return True
 
 
 def preferred_format(formats, preferred):
