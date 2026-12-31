@@ -1,7 +1,7 @@
 """Authentication and small asynchronous UI workers."""
 from qt.core import QObject, pyqtSignal
 from .browser_login import LOGIN_TIMEOUT, grab_live_refresh
-from .config import save_credentials
+from .config import save_login_credentials
 from .errors import SETTINGS_WRITE_DETAIL, TolinoError
 from .token_vault import check_stored_login
 from .tolino import report_error
@@ -26,7 +26,9 @@ class BrowserLoginWorker(QObject):
             # Vor dem Signal speichern: das Dashboard darf vorher schliessen,
             # ohne dass der Single-Use-Token verloren geht; ``False`` = Fehler.
             try:
-                stored = save_credentials(self.account_name, refresh, hardware, partner_id, access, expires_at)
+                stored = save_login_credentials(
+                    self.account_name, refresh, hardware, partner_id, access,
+                    expires_at)
             except OSError:
                 # Ein E/A-Fehler ist derselbe Fall wie ``False``: kein roher
                 # OSError im Anmeldefenster.

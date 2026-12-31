@@ -30,11 +30,12 @@ class AuthWorkerTests(UiCase):
     def test_the_token_is_saved_before_completed_is_emitted(self):
         worker, events = self.worker(
             grab_live_refresh={"return_value": ("neu", "hw", 1, "acc", 99.0)},
-            save_credentials={
+            save_login_credentials={
                 "side_effect": lambda *args: events.append(("saved", args))})
         worker.run()
         # Ein gemeinsamer Recorder belegt die Reihenfolge: erst speichern,
-        # dann melden. Der Access-Token des Tauschs geht mit.
+        # dann melden. Der Access-Token des Tauschs geht mit; der frische
+        # Login nutzt den eigenen Speicherweg fuer frische Token-Antworten.
         self.assertEqual([("saved", ("A", "neu", "hw", 1, "acc", 99.0)),
                           ("completed", "hw")], events)
 
@@ -45,7 +46,7 @@ class AuthWorkerTests(UiCase):
                 worker, events = self.worker(
                     grab_live_refresh={
                         "return_value": ("neu", "hw", 1, "acc", 99.0)},
-                    save_credentials=failure)
+                    save_login_credentials=failure)
                 worker.run()
                 self.assertEqual("failed", events[0][0])
                 self.assertNotIsInstance(events[0][1], TolinoAuthError)
@@ -73,7 +74,7 @@ class SessionCheckWorkerTests(UiCase):
     def test_the_dashboard_reports_a_failed_check_without_login(self):
         seen = []
         dashboard = types.SimpleNamespace(
-            status=types.SimpleNamespace(setText=seen.append),
+            _set_status=lambda text, expired=None: seen.append(text),
             _login_cleanup=lambda: None)
         # Die ungewickelte Methode testet den Status ohne echtes Qt-Fenster.
         self.ui.dashboard.SyncDashboard.login_check_failed.__wrapped__(

@@ -4,8 +4,10 @@ Enthaelt nur, was die Suite wirklich braucht: der UI-Loader mit Qt-/Calibre-
 Stubs, ein echtes PyQt6-Offscreen-Fenster, ein Loopback-HTTP-Server, die
 Calibre-Datenbankgrenze und das Dashboard-Doppel.
 """
+import base64
 import contextlib
 import importlib
+import json
 import os
 import shutil
 import sys
@@ -31,7 +33,8 @@ _UI_MODULES = (
     "calibre_plugin.ui_dialogs", "calibre_plugin.ui_downloads",
     "calibre_plugin.ui_compare_model", "calibre_plugin.planning",
     "calibre_plugin.cdp_transport", "calibre_plugin.ui_workers",
-    "calibre_plugin.ui_auth_workers", "calibre_plugin.ui_dashboard",
+    "calibre_plugin.ui_auth_workers", "calibre_plugin.ui_token_display",
+    "calibre_plugin.ui_dashboard",
     "calibre_plugin.ui_dashboard_parts", "calibre_plugin.sync_results",
 )
 _DIALOG_MODULES = (
@@ -49,6 +52,13 @@ class PreferencesCase(unittest.TestCase):
         config.PREFERENCES = config.JSONConfig("test-%s" % uuid.uuid4().hex)
         self.addCleanup(setattr, config, "PREFERENCES",
                         self._original_preferences)
+
+
+def refresh_jwt(iat, lifetime):
+    """Kleiner JWT-artiger Refresh-Token mit ``iat`` und ``exp``."""
+    payload = base64.urlsafe_b64encode(json.dumps(
+        {"iat": iat, "exp": iat + lifetime}).encode()).decode().rstrip("=")
+    return "h.%s.s" % payload
 
 
 def break_settings(case):
@@ -235,10 +245,25 @@ def real_thread_dialogs():
                 delattr(calibre_plugin, name)
 
 
-class UiCase(unittest.TestCase):
+class UiCase(PreferencesCase):
 
     def setUp(self):
+        super().setUp()
         self.ui = ui_module_for(self, qt_stub=real_qt_stub())
+
+
+def make_dashboard(case):
+    """Echtes Dashboard mit leerem Laden und ohne Update-Netzaufruf."""
+    class Dashboard(case.ui.dashboard.SyncDashboard):
+        def load_values(self):
+            pass
+
+        def check_update(self):
+            pass
+
+    dashboard = Dashboard(None)
+    case.addCleanup(dashboard.deleteLater)
+    return dashboard
 
 
 # --- Echte Qt-Oberflaeche fuer die Dialogtests -------------------------

@@ -4,7 +4,6 @@ Der Vault spricht einen Loopback-Token-Endpunkt an (echte Sockets) und
 schreibt in einen echten Einstellungsspeicher; geprüft wird, was nach einem
 Tausch im Konto steht und was bei Ablehnung oder belegtem Lock passiert.
 """
-import base64
 import contextlib
 import json
 import time
@@ -13,16 +12,10 @@ from urllib.parse import parse_qs
 from .. import config
 from ..errors import TolinoAuthError
 from ..token_vault import (REFRESH_MARGIN_FRACTION, REFRESH_MARGIN_MIN,
-                           TOKEN_VAULT, check_stored_login, refresh_schedule,
+                           TOKEN_VAULT, check_stored_login, refresh_token_state,
                            start_token_keepalive, stop_token_keepalive)
 from ._support import (JSON_HEADERS, LocalHTTP, PreferencesCase,
-                       break_settings, local_tolino_endpoints)
-
-
-def refresh_jwt(iat, lifetime):
-    payload = base64.urlsafe_b64encode(json.dumps(
-        {"iat": iat, "exp": iat + lifetime}).encode()).decode().rstrip("=")
-    return "h.%s.s" % payload
+                       break_settings, local_tolino_endpoints, refresh_jwt)
 
 
 class TokenServer:
@@ -169,35 +162,183 @@ class KeepaliveTests(VaultCase):
         lifetime, age = 3600, 100
         refresh = refresh_jwt(int(now) - age, lifetime)
         config.save_account("A", {"refresh_token": "start"})
-        config.save_credentials("A", refresh, "hw",
-                                access_token="acc", access_expires_at=now - 60)
+        config.save_manual_credentials(
+            "A", refresh, "hw", access_token="acc",
+            access_expires_at=now - 60)
         margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
         self.assertAlmostEqual(lifetime - age - margin,
                                TOKEN_VAULT.due_in("A"), delta=5)
 
-    def test_refresh_schedule_reports_expiry_and_planned_renewal(self):
+    def test_refresh_token_state_reports_expiry_and_planned_renewal(self):
         now = time.time()
         lifetime, age = 3600, 100
         refresh = refresh_jwt(int(now) - age, lifetime)
         config.save_account("A", {"refresh_token": "start"})
-        config.save_credentials("A", refresh, "hw",
-                                access_token="acc", access_expires_at=now - 60)
+        config.save_manual_credentials(
+            "A", refresh, "hw", access_token="acc",
+            access_expires_at=now - 60)
         margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
-        expires_at, renew_at, due = refresh_schedule("A", now=now)
-        self.assertEqual(int(now) - age + lifetime, expires_at)
-        self.assertEqual(int(now) - age + lifetime - margin, renew_at)
-        self.assertAlmostEqual(renew_at - now, due, delta=1)
+        state = refresh_token_state("A", now=now)
+        self.assertTrue(state.has_token)
+        self.assertEqual(int(now) - age + lifetime, state.expires_at)
+        self.assertEqual(int(now) - age + lifetime - margin, state.renew_at)
+        self.assertAlmostEqual(state.renew_at - now, state.due_in, delta=1)
+        self.assertFalse(state.expired)
 
-    def test_refresh_schedule_marks_unknown_lifetime(self):
+    def test_refresh_token_state_uses_issued_at_for_legacy_accounts(self):
+        now = time.time()
+        lifetime, age = 3600, 100
+        refresh = refresh_jwt(int(now) - age, lifetime)
+        config.save_account("A", {"refresh_token": refresh})
+        self.assertEqual(0, config.account_tokens("A")["refresh_rotated_at"])
+        margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
+        state = refresh_token_state("A", now=now)
+        self.assertEqual(int(now) - age + lifetime, state.expires_at)
+        self.assertEqual(int(now) - age + lifetime - margin, state.renew_at)
+        self.assertAlmostEqual(state.renew_at - now, state.due_in, delta=1)
+
+    def test_refresh_token_state_marks_unknown_lifetime_and_expiry(self):
         config.save_account("A", {"refresh_token": "opaque"})
-        self.assertEqual((None, None, None), refresh_schedule("A"))
+        state = refresh_token_state("A")
+        self.assertTrue(state.has_token)
+        self.assertIsNone(state.expires_at)
+        self.assertIsNone(state.renew_at)
+        self.assertIsNone(state.due_in)
+        self.assertFalse(state.expired)
+        self.assertFalse(refresh_token_state("").has_token)
+        now = time.time()
+        config.save_manual_credentials("A",
+                                       refresh_jwt(int(now) - 100, 3600), "hw")
+        fresh = refresh_token_state("A", now=now)
+        self.assertFalse(fresh.expired)
+        self.assertTrue(refresh_token_state(
+            "A", now=fresh.expires_at + 1).expired)
+
+    def test_refresh_token_state_keeps_local_clock_skew_in_one_basis(self):
+        now = time.time()
+        lifetime = 30 * 86400
+        # Der Token ist laut lokaler Uhr eine Stunde alt; die Uhr geht also
+        # eine Stunde falsch. Frisch gespeichert, daher zaehlt der lokale
+        # Empfangszeitpunkt als sichere Basis.
+        refresh = refresh_jwt(int(now) - 3600, lifetime)
+        config.save_account("A", {"refresh_token": "start"})
+        config.save_login_credentials("A", refresh, "hw")
+        state = refresh_token_state("A", now=now)
+        margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
+        self.assertTrue(state.has_token)
+        self.assertFalse(state.expired)
+        self.assertAlmostEqual(now + lifetime, state.expires_at, delta=5)
+        self.assertAlmostEqual(now + lifetime - margin, state.renew_at,
+                               delta=5)
+
+    def test_manually_saved_older_token_keeps_its_age(self):
+        now = time.time()
+        lifetime, age = 30 * 86400, 600
+        refresh = refresh_jwt(int(now) - age, lifetime)
+        config.save_account("A", {"refresh_token": "start"})
+        config.save_manual_credentials("A", refresh, "hw")
+        state = refresh_token_state("A", now=now)
+        margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
+        self.assertEqual(int(now) - age + lifetime, state.expires_at)
+        self.assertEqual(int(now) - age + lifetime - margin, state.renew_at)
+        self.assertFalse(state.expired)
+
+    def test_saved_expired_token_is_expired_immediately(self):
+        now = time.time()
+        expired = refresh_jwt(int(now) - 7200, 3600)
+        config.save_account("A", {"refresh_token": "start"})
+        config.save_manual_credentials("A", expired, "hw")
+        state = refresh_token_state("A", now=now)
+        self.assertTrue(state.expired)
+        self.assertEqual(int(now) - 7200 + 3600, state.expires_at)
+
+    def test_unanchored_legacy_expired_claim_is_not_hard_locked(self):
+        now = time.time()
+        token = refresh_jwt(int(now) - 7200, 3600)
+        config.save_account("A", {"refresh_token": token})
+        state = refresh_token_state("A", now=now)
+        self.assertTrue(state.has_token)
+        self.assertTrue(state.needs_check)
+        self.assertFalse(state.expired)
+        self.assertIsNone(state.expires_at)
+        self.assertIsNone(state.renew_at)
+        self.assertTrue(config.mark_refresh_checked("A"))
+        checked = refresh_token_state("A", now=now)
+        self.assertFalse(checked.needs_check)
+        self.assertFalse(checked.expired)
+
+    def test_replacing_token_via_save_account_resets_old_anchor(self):
+        now = time.time()
+        config.save_account("A", {"refresh_token": "start"})
+        config.save_login_credentials(
+            "A", refresh_jwt(int(now), 3600), "hw")
+        self.assertEqual("local",
+                         config.account_tokens("A")["refresh_anchor_basis"])
+        old = refresh_jwt(int(now) - 7200, 3600)
+        config.save_account("A", {"refresh_token": old})
+        state = refresh_token_state("A", now=now)
+        self.assertTrue(state.needs_check)
+        self.assertFalse(state.expired)
+        self.assertIsNone(state.expires_at)
+
+    def test_old_local_fallback_stamp_keeps_expired_token_expired(self):
+        now = time.time()
+        lifetime = 3600
+        token = refresh_jwt(int(now) - 7200, lifetime)
+        # Altversion speicherte bei abgelaufenem Token die lokale Fallback-Zeit
+        # und zeigte rohes exp; das muss nach dem Update abgelaufen bleiben.
+        config.save_account("A", {"refresh_token": token,
+                                  "refresh_rotated_at": int(now)})
+        state = refresh_token_state("A", now=now)
+        self.assertTrue(state.expired)
+        self.assertEqual(0.0, state.due_in)
+        self.assertEqual(int(now) - 7200 + lifetime, state.expires_at)
+
+    def test_exp_only_token_has_expiry_but_no_plan(self):
+        import base64
+        now = time.time()
+        segment = base64.urlsafe_b64encode(json.dumps(
+            {"exp": int(now) + 3600}).encode()).decode().rstrip("=")
+        token = "h.%s.s" % segment
+        config.save_account("A", {"refresh_token": token})
+        state = refresh_token_state("A", now=now)
+        self.assertTrue(state.has_token)
+        self.assertEqual(int(now) + 3600, state.expires_at)
+        self.assertIsNone(state.renew_at)
+        self.assertIsNone(state.due_in)
+        self.assertFalse(state.expired)
+        later = refresh_token_state("A", now=now + 3700)
+        self.assertFalse(later.expired)
+        self.assertIsNone(later.expires_at)
+        config.save_login_credentials("A", token, "hw")
+        fresh = refresh_token_state("A", now=now)
+        self.assertEqual(int(now) + 3600, fresh.expires_at)
+        self.assertIsNone(fresh.renew_at)
+        self.assertFalse(fresh.expired)
+        self.assertTrue(refresh_token_state("A", now=now + 3700).expired)
+
+    def test_fresh_exp_only_with_clock_skew_is_not_falsely_expired(self):
+        import base64
+        now = time.time()
+        segment = base64.urlsafe_b64encode(json.dumps(
+            {"exp": int(now) - 3600}).encode()).decode().rstrip("=")
+        token = "h.%s.s" % segment
+        config.save_account("A", {"refresh_token": "start"})
+        config.save_login_credentials("A", token, "hw")
+        state = refresh_token_state("A", now=now)
+        self.assertTrue(state.has_token)
+        self.assertTrue(state.needs_check)
+        self.assertIsNone(state.expires_at)
+        self.assertIsNone(state.renew_at)
+        self.assertFalse(state.expired)
 
     def test_a_due_refresh_token_is_rotated(self):
         now = time.time()
         lifetime = 3600
         refresh = refresh_jwt(int(now) - 3000, lifetime)
         config.save_account("A", {"refresh_token": "start"})
-        config.save_credentials("A", refresh, "hw", access_expires_at=now + 3600)
+        config.save_manual_credentials("A", refresh, "hw",
+                                       access_expires_at=now + 3600)
         server = TokenServer()
         with self.vault(server):
             self.assertEqual((1, 0),

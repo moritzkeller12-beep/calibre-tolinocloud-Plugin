@@ -15,7 +15,8 @@ from unittest.mock import mock_open, patch
 from ..comparison import compare_inventory
 from ..library import (COLUMN_PURPOSES, TOLINO_IGNORE_COLUMN,
                        TOLINO_READ_COLUMN)
-from ._support import OTHER, RecordingMenu, UUID, SyncThread, UiCase
+from ._support import (OTHER, RecordingMenu, UUID, SyncThread, UiCase,
+                       make_dashboard)
 
 
 class RealDialogThreadTests(unittest.TestCase):
@@ -242,15 +243,7 @@ class DashboardLayoutTests(UiCase):
     def test_long_progress_text_wraps_instead_of_clipping(self):
         from PyQt6.QtWidgets import QApplication
 
-        class Dashboard(self.ui.dashboard.SyncDashboard):
-            def load_values(self):
-                pass
-
-            def check_update(self):
-                pass
-
-        dashboard = Dashboard(None)
-        self.addCleanup(dashboard.deleteLater)
+        dashboard = make_dashboard(self)
         self.assertTrue(dashboard.status.wordWrap())
         self.assertTrue(dashboard.progress_label.wordWrap())
         dashboard.show()
@@ -267,83 +260,8 @@ class DashboardLayoutTests(UiCase):
         dashboard.thread = None
         dashboard.close()
 
-    def test_dashboard_shows_refresh_expiry_and_next_renewal(self):
-        class Dashboard(self.ui.dashboard.SyncDashboard):
-            def load_values(self):
-                pass
-
-            def check_update(self):
-                pass
-
-        dashboard = Dashboard(None)
-        self.addCleanup(dashboard.deleteLater)
-        dashboard.account_name = "A"
-        now = time.time()
-        expires_at, renew_at = now + 3600, now + 2400
-        with patch.object(self.ui.dashboard, "account_summary",
-                          return_value={"name": "A",
-                                        "refresh_token": "tok"}), \
-             patch.object(self.ui.dashboard, "refresh_schedule",
-                          return_value=(expires_at, renew_at, 2400.0)):
-            dashboard.update_status()
-        text = dashboard.token_info.text()
-        self.assertFalse(dashboard.token_info.isHidden())
-        self.assertIn("Ablauf des Refresh-Tokens: "
-                      + self.ui.dashboard._format_moment(expires_at), text)
-        self.assertIn("Nächste geplante Erneuerung: "
-                      + self.ui.dashboard._format_moment(renew_at), text)
-        dashboard.close()
-
-    def test_dashboard_marks_unknown_token_lifetime(self):
-        class Dashboard(self.ui.dashboard.SyncDashboard):
-            def load_values(self):
-                pass
-
-            def check_update(self):
-                pass
-
-        dashboard = Dashboard(None)
-        self.addCleanup(dashboard.deleteLater)
-        dashboard.account_name = "A"
-        with patch.object(self.ui.dashboard, "account_summary",
-                          return_value={"name": "A",
-                                        "refresh_token": "tok"}), \
-             patch.object(self.ui.dashboard, "refresh_schedule",
-                          return_value=(None, None, None)):
-            dashboard.update_status()
-        text = dashboard.token_info.text()
-        self.assertFalse(dashboard.token_info.isHidden())
-        self.assertIn("Ablauf des Refresh-Tokens: unbekannt", text)
-        self.assertIn("Nächste geplante Erneuerung: nicht planbar", text)
-        dashboard.close()
-
-    def test_dashboard_hides_token_times_without_login(self):
-        class Dashboard(self.ui.dashboard.SyncDashboard):
-            def load_values(self):
-                pass
-
-            def check_update(self):
-                pass
-
-        dashboard = Dashboard(None)
-        self.addCleanup(dashboard.deleteLater)
-        with patch.object(self.ui.dashboard, "account_summary",
-                          return_value={"name": "A", "refresh_token": ""}):
-            dashboard.update_status()
-        self.assertTrue(dashboard.token_info.isHidden())
-        self.assertEqual("", dashboard.token_info.text())
-        dashboard.close()
-
     def test_dashboard_primary_action_and_settings_groups(self):
-        class Dashboard(self.ui.dashboard.SyncDashboard):
-            def load_values(self):
-                pass
-
-            def check_update(self):
-                pass
-
-        dashboard = Dashboard(None)
-        self.addCleanup(dashboard.deleteLater)
+        dashboard = make_dashboard(self)
         self.assertEqual("Übertragung",
                          dashboard.settings_dialog.transfer.title())
         self.assertEqual("Konten und Anmeldung",
@@ -372,21 +290,13 @@ class DashboardLayoutTests(UiCase):
         dashboard.close()
 
     def test_settings_show_missing_columns_and_explain_purposes(self):
-        class Dashboard(self.ui.dashboard.SyncDashboard):
-            def load_values(self):
-                pass
-
-            def check_update(self):
-                pass
-
         class Database:
             field_metadata = {
                 TOLINO_READ_COLUMN: {"datatype": "bool"},
                 TOLINO_IGNORE_COLUMN: {"datatype": "bool"}}
             dbpath = self.id()
 
-        dashboard = Dashboard(None)
-        self.addCleanup(dashboard.deleteLater)
+        dashboard = make_dashboard(self)
         dashboard.gui = types.SimpleNamespace(current_db=Database())
         dashboard._refresh_column_rows()
         self.assertFalse(dashboard.column_status["tolino_read"].isHidden())
@@ -408,15 +318,7 @@ class DashboardLayoutTests(UiCase):
         dashboard.close()
 
     def test_first_start_columns_hint_is_dismissed(self):
-        class Dashboard(self.ui.dashboard.SyncDashboard):
-            def load_values(self):
-                pass
-
-            def check_update(self):
-                pass
-
-        dashboard = Dashboard(None)
-        self.addCleanup(dashboard.deleteLater)
+        dashboard = make_dashboard(self)
         with patch("calibre_plugin.ui_dashboard_parts.columns_hint_pending",
                    return_value=True), \
                 patch("calibre_plugin.ui_dashboard_parts.remember_columns_hint",

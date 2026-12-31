@@ -11,8 +11,9 @@ from unittest.mock import patch
 from .. import config
 from ..library import TOLINO_PROGRESS_COLUMN, TOLINO_READ_COLUMN
 from ..run_context import RunContext
+from ..token_vault import TokenState
 from ._support import (UUID, CalibreDatabase, PreferencesCase,
-                       break_settings, dashboard_stub,
+                       break_settings, dashboard_stub, make_dashboard,
                        real_qt_stub, ui_module_for)
 
 
@@ -51,7 +52,7 @@ class OrchestrationCase(PreferencesCase):
         return dashboard
 
     def method(self, name):
-        return self.ui.dashboard.SyncDashboard.__dict__[name].__get__
+        return getattr(self.ui.dashboard.SyncDashboard, name).__get__
 
     def sync_completed(self, dashboard, updates):
         method = self.ui.dashboard.SyncDashboard.sync_completed
@@ -365,27 +366,28 @@ class LoginFlowTests(OrchestrationCase):
 
     def dashboard(self, stored):
         opened, checked = [], []
-        dashboard = types.SimpleNamespace(
-            account_name="A", login_thread=None, refresh=FakeField(""),
-            hardware=FakeField("hw"), formats=FakeField("EPUB"),
-            status=FakeField(""),
-            _selected_account=lambda: {"name": "A", "refresh_token": stored},
-            _check_stored_login=checked.append,
-            _start_login_window=opened.append)
-        for name in ("browser_login", "_login_running", "_stored_refresh",
-                     "_typed_refresh", "_effective_refresh", "values",
-                     "login_still_valid", "login_rejected", "_login_cleanup",
-                     "login_check_failed"):
-            setattr(dashboard, name, self.method(name)(dashboard))
-        dashboard.update_status = lambda: None
+        dashboard = make_dashboard(self)
+        dashboard.account_name = "A"
+        dashboard._check_stored_login = checked.append
+        dashboard._start_login_window = opened.append
+        if stored is not None:
+            dashboard._token_state = lambda: TokenState(has_token=bool(stored))
         return dashboard, opened, checked
-
 
     def test_a_rejected_check_opens_the_browser(self):
         dashboard, opened, _checked = self.dashboard("tok-A")
         dashboard.login_rejected("abgelehnt")
         self.assertEqual(1, len(opened))
-        self.assertIn("neu anmelden", dashboard.status.value)
+        self.assertIn("neu anmelden", dashboard.status.text())
+        dashboard.close()
+
+    def test_an_expired_token_opens_the_browser_without_a_check(self):
+        dashboard, opened, checked = self.dashboard("tok-A")
+        dashboard._token_state = lambda: TokenState(has_token=True,
+                                                    expired=True)
+        dashboard.browser_login()
+        self.assertEqual(1, len(opened))
+        self.assertEqual([], checked)
 
 
 class ChainCase(OrchestrationCase):
@@ -406,7 +408,8 @@ class ChainCase(OrchestrationCase):
         dashboard.values = lambda: {"account_name": account,
                                     "hardware_id": "hw",
                                     config.PREFERRED_FORMATS: ["EPUB"]}
-        dashboard._effective_refresh = lambda: "tok-%s" % account
+        dashboard._typed_refresh = lambda: ""
+        dashboard._token_state = lambda: TokenState(has_token=True)
         dashboard._save_visible_account = lambda *args: True
         dashboard.snapshots, dashboard.prepared = [], []
         dashboard.confirmed, dashboard.started = [], []

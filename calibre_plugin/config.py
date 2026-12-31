@@ -9,7 +9,7 @@ import time
 from calibre.utils.config import JSONConfig
 
 from .comparison import COPY_BOUND_FIELDS
-from .jwt import issued_at as _issued_at, lifetime_seconds as _lifetime
+from .jwt import issued_at as _issued_at
 from .library import read_book_states, write_book_states
 
 # Der alte Name bleibt: eine Umbenennung ohne Migration verliert Konten.
@@ -23,6 +23,9 @@ DEFAULT_ACCOUNT = {
     "hardware_id": "",
     "refresh_token": "",
     "refresh_rotated_at": 0,
+    "refresh_anchor_at": 0,
+    "refresh_anchor_basis": "",
+    "refresh_checked_at": 0,
     "access_token": "",
     "access_expires_at": 0,
 }
@@ -311,6 +314,15 @@ def _write_account(name, values, *, active=_UNSET, preferred_formats=None,
             records.append(_account(dict(values, name=name), name))
         else:
             record = dict(records[index])
+            old_token = str(record.get("refresh_token") or "").strip()
+            new_token = str(values.get("refresh_token") or "").strip()
+            if ("refresh_token" in values and new_token != old_token
+                    and "refresh_anchor_at" not in values
+                    and "refresh_anchor_basis" not in values):
+                record.update({"refresh_anchor_at": 0,
+                               "refresh_anchor_basis": "",
+                               "refresh_rotated_at": 0,
+                               "refresh_checked_at": 0})
             record.update({key: values[key] for key in ACCOUNT_KEYS if key in values})
             if 'state' in values:
                 record['state'] = values['state']
@@ -551,17 +563,25 @@ def set_active_account(name):
         return _commit()
 
 
-def _rotation_stamp(token, now=None):
-    now = time.time() if now is None else now
-    issued = _issued_at(token)
-    lifetime = _lifetime(token)
-    if issued and lifetime and 0 <= now - issued <= lifetime: return issued
-    return now
+def _credential_values(refresh_token, hardware, partner_id, access_token,
+                       access_expires_at, anchor_basis, anchor_at):
+    """Gemeinsame Kontowerte fuer einen neuen Zugang."""
+    values = {"refresh_token": refresh_token, "hardware_id": hardware,
+              "refresh_rotated_at": 0,
+              "refresh_anchor_basis": anchor_basis,
+              "refresh_anchor_at": anchor_at,
+              "refresh_checked_at": 0,
+              "access_token": str(access_token or ""),
+              "access_expires_at": _expiry(access_expires_at)}
+    if partner_id:
+        values["partner_id"] = partner_id
+    return values
 
 
-def save_credentials(account_name, refresh_token, hardware, partner_id=None,
-                     access_token="", access_expires_at=0):
-    """Persist a new login: refresh token, hardware ID and detected shop.
+def save_login_credentials(account_name, refresh_token, hardware,
+                           partner_id=None, access_token="",
+                           access_expires_at=0):
+    """Frische Antwort aus Browser-Login oder Token-Tausch speichern.
 
     Ein neuer Zugang ersetzt die Sitzung: ohne ``access_token`` wird der
     Token des vorherigen tolino-Kontos geleert. Der Browser-Login reicht den
@@ -569,13 +589,18 @@ def save_credentials(account_name, refresh_token, hardware, partner_id=None,
     sofort ein zweites Mal rotiert. Das aktive Konto bleibt unberührt: ein
     neuer Zugang darf die Auswahl nicht umschalten.
     """
-    values = {"refresh_token": refresh_token, "hardware_id": hardware,
-              "refresh_rotated_at": _rotation_stamp(refresh_token),
-              "access_token": str(access_token or ""),
-              "access_expires_at": _expiry(access_expires_at)}
-    if partner_id:
-        values["partner_id"] = partner_id
-    return _update_account(account_name, values)
+    return _update_account(account_name, _credential_values(
+        refresh_token, hardware, partner_id, access_token, access_expires_at,
+        anchor_basis="local", anchor_at=time.time()))
+
+
+def save_manual_credentials(account_name, refresh_token, hardware,
+                            partner_id=None, access_token="",
+                            access_expires_at=0):
+    """Vom Nutzer eingetragenen Token speichern; Token-Zeiten zaehlen."""
+    return _update_account(account_name, _credential_values(
+        refresh_token, hardware, partner_id, access_token, access_expires_at,
+        anchor_basis="token", anchor_at=_issued_at(refresh_token) or 0))
 
 
 def save_refresh_token(account_name, token, previous=None):
@@ -595,7 +620,12 @@ def save_refresh_token(account_name, token, previous=None):
         if previous is not None:
             current = str(account_summary(account_name).get('refresh_token') or '').strip()
             if current != str(previous).strip(): return False
-        return _update_account(account_name, {'refresh_token': token, 'refresh_rotated_at': _rotation_stamp(token)})
+        return _update_account(account_name, {
+            'refresh_token': token,
+            'refresh_rotated_at': 0,
+            'refresh_anchor_basis': 'local',
+            'refresh_anchor_at': time.time(),
+            'refresh_checked_at': 0})
 
 
 def _expiry(value):
@@ -613,6 +643,11 @@ def save_access_token(account_name, token, expires_at):
     """
     expires = _expiry(expires_at)
     return _update_account(account_name, {'access_token': str(token or ''), 'access_expires_at': expires})
+
+
+def mark_refresh_checked(account_name):
+    """Erfolgreiche Serverpruefung eines zeitlich unklaren Tokens merken."""
+    return _update_account(account_name, {'refresh_checked_at': time.time()})
 
 
 def clear_refresh_token_if_unchanged(account_name, rejected_token):
@@ -635,6 +670,8 @@ def clear_refresh_token_if_unchanged(account_name, rejected_token):
         # Mit dem Refresh-Token ist auch der Access-Token dieser Sitzung tot.
         return _update_account(account_name, {
             "refresh_token": "", "refresh_rotated_at": 0,
+            "refresh_anchor_basis": "", "refresh_anchor_at": 0,
+            "refresh_checked_at": 0,
             "access_token": "", "access_expires_at": 0},
             allow_virtual_default=False)
 

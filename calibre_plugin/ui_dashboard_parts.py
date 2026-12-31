@@ -166,10 +166,9 @@ class DashboardParts:
         self.token_info.setWordWrap(True)
         scale_font(self.token_info, 0.9)
         self.token_info.setToolTip(
-            "Der Ablauf steht im Refresh-Token. Die nächste Erneuerung "
-            "plant der Keep-alive, solange Calibre läuft; ohne geöffnetes "
-            "Calibre erneuert tools/token_refresh.py den Zugang, wenn es "
-            "als geplanter Lauf eingerichtet ist.")
+            "Ablauf aus dem Refresh-Token. Der Keep-alive erneuert nur, "
+            "solange Calibre läuft; bei unbekannter Laufzeit ist keine "
+            "Erneuerung planbar.")
         self.token_info.setVisible(False)
         root.addWidget(self.token_info)
         self.primary = _button(COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP, self.primary_action)

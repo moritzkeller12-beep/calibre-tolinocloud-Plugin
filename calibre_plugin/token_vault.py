@@ -7,13 +7,15 @@ sofort zurueck; niemand sonst haelt eine zweite Kopie.
 import contextlib
 import threading
 import time
+from typing import NamedTuple, Optional
 
 from .config import (account_secrets, account_tokens,
                      clear_refresh_token_if_unchanged, save_access_token,
                      save_hardware_id, save_refresh_token, settings,
                      settings_writable, token_rotation_lock)
 from .errors import SETTINGS_WRITE_DETAIL
-from .jwt import expires_at as token_expires_at, lifetime_seconds
+from .jwt import (expires_at as token_expires_at,
+                  issued_at as token_issued_at, lifetime_seconds)
 from .tolino import (BUSY_MESSAGE, RELOGIN, TolinoAuthError, TolinoClient,
                      TolinoError, log_info, log_warning,
                      normalize_refresh_token, sanitize_error)
@@ -23,6 +25,17 @@ from .tolino import (BUSY_MESSAGE, RELOGIN, TolinoAuthError, TolinoClient,
 KEEPALIVE_MIN_DELAY = 5 * 60
 REFRESH_MARGIN_MIN = 120
 REFRESH_MARGIN_FRACTION = 0.2
+
+
+class TokenState(NamedTuple):
+    """Gemeinsamer Zustand fuer Status, Anzeige und Keep-alive."""
+    has_token: bool = False
+    expires_at: Optional[float] = None
+    renew_at: Optional[float] = None
+    due_in: Optional[float] = None
+    expired: bool = False
+    lifetime: Optional[float] = None
+    needs_check: bool = False
 
 
 def _lock_busy(exc):
@@ -36,26 +49,77 @@ def _seconds(value):
         return 0.0
 
 
-def refresh_schedule(account_name, now=None):
-    """Ablauf und geplante Erneuerung des Refresh-Tokens als Unix-Zeiten.
+def _renew_time(anchor, lifetime):
+    if not (anchor and lifetime):
+        return None
+    margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
+    return anchor + lifetime - margin
 
-    Rückgabe ``(expires_at, renew_at, due_in)``. ``expires_at`` ist
-    ``exp`` aus dem Token, ``renew_at`` der aus Laufzeit und Rotationszeit
-    geplante Tausch (20 % Vorlauf). ``None`` heisst unbekannt.
+
+def refresh_token_state(account_name, now=None):
+    """Ablauf, geplante Erneuerung und Fälligkeit des Refresh-Tokens.
+
+    Ein Lesezugriff liefert den Zustand für Status, Anzeige und Keep-alive.
+    Fehlt bei älteren Konten der Rotationsstempel, dient ``iat`` aus dem
+    Token als Ausgangszeit. ``None`` heisst unbekannt.
+
+    Der Anker ist explizit: ``refresh_anchor_basis='local'`` nutzt den
+    lokalen Empfangszeitpunkt fuer frische Antworten, ``'token'`` die
+    Token-Zeiten fuer manuelle Eingaben. Alte Konten ohne Basis nutzen
+    ``refresh_rotated_at`` oder ``iat``; ein roh abgelaufener Legacy-Wert
+    ohne Anker wird nicht hart gesperrt, sondern als ``needs_check``
+    markiert.
     """
     now = time.time() if now is None else now
     values = account_tokens(account_name)
     token = normalize_refresh_token(values.get("refresh_token"))
-    if not token: return None, None, None
-    expires = token_expires_at(token)
+    if not token:
+        return TokenState()
     lifetime = lifetime_seconds(token)
+    claim_expiry = token_expires_at(token)
+    issued = token_issued_at(token) or 0.0
+    basis = str(values.get("refresh_anchor_basis") or "")
+    anchor = _seconds(values.get("refresh_anchor_at"))
     rotated = _seconds(values.get("refresh_rotated_at"))
-    renew_at = None
-    if lifetime and rotated:
-        margin = max(REFRESH_MARGIN_MIN, lifetime * REFRESH_MARGIN_FRACTION)
-        renew_at = rotated + lifetime - margin
-    due = None if renew_at is None else max(0.0, renew_at - now)
-    return expires, renew_at, due
+    checked = _seconds(values.get("refresh_checked_at"))
+    expires = None
+    needs_check = False
+    if basis == "local":
+        if lifetime and anchor:
+            expires = anchor + lifetime
+        elif claim_expiry is not None and anchor and claim_expiry > anchor:
+            expires = claim_expiry
+        else:
+            needs_check = not checked
+        renew_at = _renew_time(anchor, lifetime)
+    elif basis == "token":
+        anchor = anchor or issued
+        if claim_expiry is not None:
+            expires = claim_expiry
+        elif lifetime and anchor:
+            expires = anchor + lifetime
+        renew_at = _renew_time(anchor, lifetime)
+    else:
+        anchor = rotated or issued
+        ambiguous = (not rotated and claim_expiry is not None
+                     and claim_expiry <= now)
+        if ambiguous:
+            needs_check = not checked
+        elif claim_expiry is not None:
+            expires = claim_expiry
+        elif lifetime and anchor:
+            expires = anchor + lifetime
+        renew_at = None if needs_check else _renew_time(anchor, lifetime)
+    expired = expires is not None and expires <= now
+    if expired:
+        due = 0.0
+    elif renew_at is None:
+        due = None
+    else:
+        due = max(0.0, renew_at - now)
+    return TokenState(has_token=True, expires_at=expires, renew_at=renew_at,
+                      due_in=due, expired=expired, lifetime=lifetime,
+                      needs_check=needs_check)
 
 
 def _require_savable_rotation():
@@ -184,11 +248,12 @@ class TokenVault:
     def due_in(self, account_name):
         """Sekunden bis zur naechsten Erneuerung; None heisst unbekannt.
 
-        Nur die Laufzeit des Refresh-Tokens zaehlt: ein Fuenftel Vorlauf
-        (aus ``exp-iat``, also unabhaengig von der lokalen Uhr). Der
-        Access-Token ist Wegwerfware und wird erst bei Bedarf getauscht.
+        Nur die Laufzeit des Refresh-Tokens zaehlt: ein Fuenftel Vorlauf.
+        Frische Antworten nutzen den lokalen Empfangszeitpunkt als Anker,
+        manuelle und alte Konten die Token-Zeiten. Der Access-Token ist
+        Wegwerfware und wird erst bei Bedarf getauscht.
         """
-        return refresh_schedule(account_name)[2]
+        return refresh_token_state(account_name).due_in
 
     def next_delay(self, default):
         """Wartezeit bis zur naechsten Runde (5 min bis ``default``)."""

@@ -15,7 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .errors import SETTINGS_WRITE_DETAIL, TolinoApiError, TolinoAuthError, TolinoError
 from .inventory import parse_inventory
-from .jwt import (expires_at as token_expires_at,
+from .jwt import (CLOCK_SKEW_TOLERANCE, expires_at as token_expires_at,
                   issued_at as token_issued_at,
                   lifetime_seconds as token_lifetime)
 from .partners import PARTNERS, WEBREADER_CLIENT_TYPE, WEBREADER_CLIENT_VERSION, WEBREADER_TOKEN_HEADERS
@@ -117,7 +117,6 @@ _ACCESS_MARGIN_MAX = 300
 # Liegt der Ausstellungszeitpunkt des Tokens weiter als das von der lokalen
 # Uhr entfernt, ist die Uhr falsch gestellt; dann zaehlt nur die relative
 # Laufzeit aus ``expires_in``.
-_CLOCK_SKEW_TOLERANCE = 300
 
 # Zugangs- und Geraete-Header gelten fuer genau einen Ursprung.
 _CREDENTIAL_HEADERS = frozenset(("t_auth_token", "hardware_id",
@@ -250,7 +249,7 @@ def _access_deadline(access_token, lifetime, now=None):
     deadline = now + max(0, lifetime - margin)
     issued, claim = token_issued_at(access_token), token_expires_at(access_token)
     if claim is None: return deadline
-    if issued is not None and abs(issued - now) > _CLOCK_SKEW_TOLERANCE:
+    if issued is not None and abs(issued - now) > CLOCK_SKEW_TOLERANCE:
         log_warning('Tolino-Zugang: die Uhr weicht von den Token-Zeiten ab; die Gültigkeit wird relativ gerechnet.')
         return deadline
     return min(deadline, claim - margin)

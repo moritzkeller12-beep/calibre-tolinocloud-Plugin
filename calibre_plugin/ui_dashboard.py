@@ -1,18 +1,21 @@
 """Hauptfenster, Einstellungen und der sichtbare Sync-Ablauf."""
 import copy
-import time
 
-from qt.core import QDialog, QInputDialog, QThread, Qt
-from .ui_common import (CANCEL_MESSAGE, COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP,
-                        LOGIN_BUTTON_TEXT, LOGIN_BUTTON_TIP,
-                        LOGIN_NEXT_STEP, _active_work_thread, _apply_busy,
-                        _stop_thread, gui_guard, start_call, start_worker)
+from qt.core import QDialog, QEvent, QInputDialog, QThread, Qt
+from .ui_common import (CANCEL_MESSAGE, LOGIN_NEXT_STEP,
+                        _active_work_thread, _apply_busy, _stop_thread,
+                        gui_guard, start_call, start_worker)
 from calibre.gui2 import error_dialog, info_dialog
-from .token_vault import TOKEN_VAULT, refresh_schedule
+from .token_vault import TOKEN_VAULT
+from .token_status import (EXPIRED_LOGIN_STATUS, LOGGED_IN_STATUS,
+                           idle_status as _idle_status,
+                           logged_in as _logged_in)
+from .ui_token_display import TokenDisplayMixin
 from .config import (PREFERRED_FORMATS, account_summary,
                      forget_book_state, load_book_state,
+                     mark_refresh_checked,
                      remove_account as remove_saved_account,
-                     save_account, save_book_state, save_credentials,
+                     save_account, save_book_state, save_manual_credentials,
                      set_active_account, settings)
 from .comparison import remember_ignored_conflict, remember_manual_pair
 from .identifiers import valid_book_uuid
@@ -24,7 +27,7 @@ from . import planning as _planning
 from .version import PLUGIN_VERSION, version_on_main, version_text
 from .errors import needs_new_login
 from .partners import partner_from_token, unknown_shop_error
-from .tolino import (BUSY_MESSAGE, RELOGIN, TolinoError, hardware_id, log_info,
+from .tolino import (BUSY_MESSAGE, TolinoError, hardware_id, log_info,
                      log_warning, normalize_hardware_id,
                      normalize_refresh_token, report_error, sanitize_error)
 from .ui_auth_workers import BrowserLoginWorker, SessionCheckWorker
@@ -36,15 +39,7 @@ from .ui_workers import LocalMetadataWorker, PrepareWorker, SyncWorker
 
 # Statuszeile nach einem abgelehnten Zugang (A01/B01/B02).
 NEEDS_LOGIN_STATUS = "Anmeldung abgelehnt – bitte neu anmelden."
-
-
-def _format_moment(timestamp):
-    """Zeitpunkt in der lokalen Zeitzone fuer die Anzeige formatieren."""
-    try:
-        return time.strftime('%d.%m.%Y, %H:%M', time.localtime(timestamp))
-    except (OverflowError, OSError, ValueError):
-        return "unbekannt"
-
+CHECK_SAVE_WARNING = "Angemeldet – Prüfstatus nicht gespeichert."
 
 def _state_save_callback(database, context, state, remember):
     """Entscheidung sofort im Bibliotheks-Zustand sichern; bei Fehler zurückrollen."""
@@ -67,7 +62,7 @@ def _state_save_callback(database, context, state, remember):
     return apply
 
 
-class SyncDashboard(DashboardParts, QDialog):
+class SyncDashboard(TokenDisplayMixin, DashboardParts, QDialog):
     def __init__(self, gui):
         QDialog.__init__(self, gui)
         self.gui = gui
@@ -86,6 +81,7 @@ class SyncDashboard(DashboardParts, QDialog):
         self.hardware.textEdited.connect(self._mark_hardware_edited)
         self.load_values()
         self.check_update()
+        self._start_token_display()
 
     def _save_visible_account(self, values=None):
         if not self.account_name:
@@ -344,54 +340,23 @@ class SyncDashboard(DashboardParts, QDialog):
             self.start_sync()
 
     def update_status(self):
-        logged_in = bool(self._effective_refresh())
+        state = self._token_state()
+        typed = bool(self._typed_refresh())
         login = self.login_thread
         running = _active_work_thread(self) or (login is not None and login.isRunning())
         if running:
             _apply_busy(self, True)
-            self.status.setText(next((text for attr, text in (
+            status_text = next((text for attr, text in (
                 ("thread", "Synchronisierung läuft …"),
                 ("prepare_thread", "Vergleich läuft …"),
                 ("snapshot_thread", "Bibliothek wird gelesen …"))
-                if getattr(self, attr) is not None), "Anmeldung wird geprüft …"))
+                if getattr(self, attr) is not None), "Anmeldung wird geprüft …")
         else:
-            self.status.setText("Angemeldet." if logged_in else "Nicht angemeldet.")
+            status_text = _idle_status(state, typed)
+        self._render_token_state(state, typed, running, status_text)
         self.progress.setVisible(running)
         self.progress_label.setVisible(running)
-        self._apply_button_state(running, logged_in)
-        self._update_token_info()
         self._fit_texts()
-
-    def _update_token_info(self):
-        """Ablauf des Refresh-Tokens und nächste Erneuerung anzeigen."""
-        label = getattr(self, "token_info", None)
-        if label is None:
-            return
-        if not self.account_name or not self._stored_refresh():
-            label.setText("")
-            label.setVisible(False)
-            return
-        now = time.time()
-        expires_at, renew_at, _due = refresh_schedule(self.account_name, now=now)
-        expired = expires_at is not None and expires_at <= now
-        if expires_at is None:
-            expiry = "unbekannt"
-        else:
-            expiry = _format_moment(expires_at)
-            if expired:
-                expiry += " (abgelaufen)"
-        if renew_at is None:
-            renewal = "nicht planbar (Laufzeit unbekannt)"
-        elif expired:
-            renewal = "nicht mehr möglich (Refresh-Token abgelaufen)"
-        elif renew_at <= now:
-            renewal = "jetzt fällig"
-        else:
-            renewal = _format_moment(renew_at)
-        label.setText(
-            "Ablauf des Refresh-Tokens: %s\n"
-            "Nächste geplante Erneuerung: %s" % (expiry, renewal))
-        label.setVisible(True)
 
     def _fit_texts(self):
         """Wortumbruch-Höhe für Status und Fortschritt setzen.
@@ -414,22 +379,6 @@ class SyncDashboard(DashboardParts, QDialog):
         if layout is not None:
             layout.activate()
 
-    def _apply_button_state(self, running, logged_in):
-        login_button = self.login_button
-        if login_button is not None:
-            login_button.setText(
-                "Verbindung prüfen" if logged_in else LOGIN_BUTTON_TEXT)
-            login_button.setToolTip(
-                'Prüft die gespeicherte Anmeldung. Öffnet den Browser nur bei Bedarf.'
-                if logged_in else LOGIN_BUTTON_TIP)
-        if not running:
-            _apply_busy(self, False)
-        self.primary.setText("Abbrechen" if running else COMPARE_BUTTON_TEXT)
-        self.primary.setEnabled(True if running else logged_in)
-        self.primary.setToolTip(
-            'Bereits übertragene Änderungen bleiben bestehen.' if running else
-            COMPARE_BUTTON_TIP if logged_in else 'Noch nicht angemeldet. ' + RELOGIN)
-
     def _stored_refresh(self):
         account = self._selected_account() or {}
         return normalize_refresh_token(account.get("refresh_token") or "")
@@ -437,9 +386,6 @@ class SyncDashboard(DashboardParts, QDialog):
     def _typed_refresh(self):
         refresh = self.refresh
         return normalize_refresh_token(refresh.text()) if refresh is not None else ""
-
-    def _effective_refresh(self):
-        return self._typed_refresh() or self._stored_refresh()
 
     def _partner_selected(self, _index=None):
         self._partner_chosen = True
@@ -464,7 +410,7 @@ class SyncDashboard(DashboardParts, QDialog):
             account = account_summary(self.account_name) or {}
             hardware = str(account.get("hardware_id") or "")
         try:
-            stored = save_credentials(
+            stored = save_manual_credentials(
                 self.account_name, token,
                 hardware or normalize_hardware_id(self.hardware.text())
                 or hardware_id(),
@@ -491,6 +437,8 @@ class SyncDashboard(DashboardParts, QDialog):
             return
         if not save_account(self.account_name, {
                 "refresh_token": "", "refresh_rotated_at": 0,
+                "refresh_anchor_basis": "", "refresh_anchor_at": 0,
+                "refresh_checked_at": 0,
                 "access_token": "", "access_expires_at": 0},
                 active=self.account_name):
             # Nicht gesichert: der Token gilt weiter, das Feld bleibt stehen.
@@ -547,7 +495,8 @@ class SyncDashboard(DashboardParts, QDialog):
                 return
             values = self.values()
         context = RunContext.from_values(values)
-        if typed or self._stored_refresh():
+        state = self._token_state()
+        if typed or (state.has_token and not state.expired):
             self._check_stored_login(context)
             return
         self._start_login_window(context)
@@ -555,7 +504,7 @@ class SyncDashboard(DashboardParts, QDialog):
     def _begin_login(self, status):
         _apply_busy(self, True)
         self.primary.setEnabled(False)
-        self.status.setText(status)
+        self._set_status(status)
 
     def _check_stored_login(self, context):
         self._begin_login("Anmeldung wird geprüft …")
@@ -570,8 +519,16 @@ class SyncDashboard(DashboardParts, QDialog):
     @gui_guard
     def login_still_valid(self):
         """Prüfung bestanden: Anmeldung bleibt gültig."""
+        saved = True
+        if self.account_name:
+            saved = mark_refresh_checked(self.account_name)
+            if not saved:
+                self._confirmed_accounts.add(self.account_name)
+                log_warning(
+                    'Prüfstatus konnte nicht gespeichert werden; die '
+                    'Bestätigung gilt nur für diese Sitzung.')
         self._login_cleanup()
-        self.status.setText("Angemeldet.")
+        self._set_status(LOGGED_IN_STATUS if saved else CHECK_SAVE_WARNING)
         self.primary.setDefault(True)
         self.primary.setFocus()
 
@@ -585,21 +542,22 @@ class SyncDashboard(DashboardParts, QDialog):
         self._login_cleanup()
         context = RunContext.from_values(self.values())
         log_warning("Anmeldung abgelehnt: " + str(message))
-        self.status.setText("Anmeldung abgelaufen – bitte neu anmelden.")
+        self._set_status(EXPIRED_LOGIN_STATUS)
         self._start_login_window(context)
 
     @gui_guard
     def login_check_busy(self, _reason=""):
         """Anmeldung wird gerade geprüft; keine zweite Prüfung starten."""
         self._login_cleanup()
-        self.status.setText(BUSY_MESSAGE)
+        self._set_status(BUSY_MESSAGE)
 
     @gui_guard
     def login_check_failed(self, message=""):
         """Prüfung technisch fehlgeschlagen: kein neuer Login, nur Status."""
         self._login_cleanup()
         log_warning("Anmeldung konnte nicht geprüft werden: " + str(message))
-        self.status.setText('Anmeldung konnte nicht geprüft werden – bitte Verbindung prüfen.')
+        self._set_status('Anmeldung konnte nicht geprüft werden – '
+                         'bitte Verbindung prüfen.')
 
     def _start_login_window(self, context):
         if self._login_running():
@@ -640,7 +598,7 @@ class SyncDashboard(DashboardParts, QDialog):
             reason = str(error or "").strip()
             if reason and reason != guidance:
                 body = reason + "\n\n" + LOGIN_NEXT_STEP
-        self.status.setText("Anmeldung fehlgeschlagen.")
+        self._set_status("Anmeldung fehlgeschlagen.")
         report(self, "warnung", title, body, "Anmeldefenster")
 
     @gui_guard
@@ -657,8 +615,10 @@ class SyncDashboard(DashboardParts, QDialog):
         if _active_work_thread(self):
             return
         values = self.values()
-        if not self._effective_refresh():
-            self.status.setText("Nicht angemeldet.")
+        state = self._token_state()
+        typed = bool(self._typed_refresh())
+        if not _logged_in(state, typed):
+            self.update_status()
             return
         if not self._save_visible_account(values):
             # Ohne gesicherten Stand darf kein Refresh-Token verbraucht
@@ -680,7 +640,7 @@ class SyncDashboard(DashboardParts, QDialog):
 
     def _begin_progress(self, status, label):
         _apply_busy(self, True)
-        self.status.setText(status)
+        self._set_status(status)
         self.progress.setRange(0, 0)
         self.progress.setVisible(True)
         self.progress_label.setVisible(True)
@@ -734,7 +694,7 @@ class SyncDashboard(DashboardParts, QDialog):
             # bleiben: sonst sieht der Nutzer keinen Grund, sich neu
             # anzumelden, und der Vergleich scheitert immer wieder. Ein
             # inzwischen angezeigtes anderes Konto bleibt unberuehrt.
-            self.status.setText(NEEDS_LOGIN_STATUS)
+            self._set_status(NEEDS_LOGIN_STATUS)
 
     @gui_guard
     def _snapshot_failed(self, message):
@@ -787,7 +747,7 @@ class SyncDashboard(DashboardParts, QDialog):
         if not is_active:
             note = 'Vergleich für Konto «%s» abgeschlossen. Angezeigt wird «%s».' % (account_name, active_name)
             log_warning(note)
-            self.status.setText(note)
+            self._set_status(note)
             return
         series_map = _planning.series_map_from_metadata(_planning.syncable_metadata(metadata))
         try:
@@ -870,7 +830,7 @@ class SyncDashboard(DashboardParts, QDialog):
         total = counts.steps
         replacements = [job for job in jobs if job.old_id]
         if replacements and not confirm_replacements(self, replacements):
-            self.status.setText('Abgebrochen. Die tolino-Kopie bleibt unverändert.')
+            self._set_status('Abgebrochen. Die tolino-Kopie bleibt unverändert.')
             return
         if not total and not skipped_uploads:
             # Calibre zeigt info_dialog nur mit show=True an.
@@ -953,7 +913,7 @@ class SyncDashboard(DashboardParts, QDialog):
         same_account = (run_account is None
                         or str(run_account) == str(account or ''))
         if needs_new_login(str(message or '')) and same_account:
-            self.status.setText(NEEDS_LOGIN_STATUS)
+            self._set_status(NEEDS_LOGIN_STATUS)
 
     def finish_thread(self):
         thread = self.thread
@@ -962,6 +922,16 @@ class SyncDashboard(DashboardParts, QDialog):
             _stop_thread(thread)
         self.progress_label.setText("Bereit")
         self.update_status()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._refresh_token_display()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if (event.type() == QEvent.Type.ActivationChange
+                and self.isActiveWindow()):
+            self._refresh_token_display()
 
     def reject(self):
         """Esc schliesst wie das Fensterkreuz: erst laeuft `closeEvent`.
@@ -980,6 +950,9 @@ class SyncDashboard(DashboardParts, QDialog):
         if not self._save_settings():
             event.ignore()
             return
+        timer = getattr(self, "_token_timer", None)
+        if timer is not None:
+            timer.stop()
         if _active_work_thread(self):
             self.cancel_sync()
         for thread_name, worker_name, timeout in (
