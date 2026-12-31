@@ -26,6 +26,9 @@ Die Abhilfe steht hier. Bei einer fehlgeschlagenen Browser-Anmeldung nennt
 der Dialog zusätzlich den allgemeinen nächsten Schritt aus `ui_common.py`
 (`LOGIN_NEXT_STEP`). Den B03-Text teilen sich Browser-Anmeldung und
 Handeingabe über `partners.py`; andere Meldungen nennen nur die Ursache.
+Die gemeinsamen Helfer für Fehlertexte, Token-Bereinigung und N02 stehen in
+`tolino_common.py`; der tolino-Client mit den übrigen Meldungen liegt in
+`tolino.py`.
 
 ## Anmeldung
 
