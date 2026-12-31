@@ -471,6 +471,8 @@ class CalibreApi:
     def __init__(self, fail=(), books=None, metadata=None, paths=None,
                  cover=None):
         self.fail = set(fail)
+        self.prefs = {}
+        self.pref_fail = False
         self.values = {}
         self.writes = []
         self.books = list(books or ())
@@ -506,6 +508,14 @@ class CalibreApi:
         self.writes.append((column, dict(values)))
         for book_id, value in values.items():
             self.values[(column, book_id)] = value
+
+    def pref(self, name, default=None):
+        return self.prefs.get(name, default)
+
+    def set_pref(self, name, value):
+        if self.pref_fail:
+            raise OSError("Bibliothek gesperrt")
+        self.prefs[name] = value
 
 
 class CalibreDatabase:

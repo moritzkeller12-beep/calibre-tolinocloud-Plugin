@@ -9,7 +9,7 @@ from qt.core import QMessageBox
 
 from calibre.gui2 import error_dialog, info_dialog
 from .comparison import comparison_progress_updates, comparison_read_updates
-from .config import account_by_name, load_state
+from .config import load_book_state
 from .identifiers import book_uuid, calibre_key
 from .library import column_state, library_scope, update_progress_status, update_read_status
 from .tolino import log_warning, sanitize_error
@@ -130,11 +130,11 @@ def mirror_account_reading(dashboard, account_name=None):
     nicht erst gelesen.
     """
     try:
-        columns = column_state(dashboard.gui.current_db)
+        database = dashboard.gui.current_db
+        columns = column_state(database)
         if not (columns["read"] or columns["progress"]): return 0
         name = str(account_name or getattr(dashboard, "account_name", "") or "")
-        account = account_by_name(name) or {}
-        state = load_state(account.get("state"))
+        state = load_book_state(database, name)
         book_ids, book_ids_by_key, _key_of = book_key_index(dashboard)
         if not book_ids: return 0
         read_updates, progress_updates = _mirror_state(

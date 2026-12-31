@@ -20,6 +20,8 @@ Plugin öffnen und **Bei tolino anmelden**. Ohne Browser lassen sich Zugangstoke
 
 Die Calibre-Spalten (`#tolino_read`, `#tolino_progress`, `#tolino_ignore`) sind optional. In **Einstellungen …** stehen vorhandene Spalten als «vorhanden»; nur fehlende lassen sich einzeln anlegen – danach Calibre neu starten. Die Zwecke stehen direkt bei jeder Spalte: Lesestatus und Lesefortschritt nur zur Anzeige, `#tolino_ignore` schliesst Bücher mit «Ja» vom Abgleich und Hochladen aus. Beim ersten Öffnen erinnert die Startseite einmal an diese optionalen Spalten; «Verstanden» blendet den Hinweis dauerhaft aus.
 
+Die Buchzuordnung wird je Konto in der Calibre-Bibliothek gespeichert (`metadata.db`) und bleibt daher beim Kopieren der Bibliothek oder auf einem anderen Computer erhalten. Zugangstoken und Anmeldung stehen weiterhin in den Calibre-Einstellungen. Ein alter Stand aus früheren Versionen wird beim ersten Öffnen einmalig in die Bibliothek übernommen.
+
 Beim Öffnen vergleicht das Plugin automatisch die installierte Version mit dem Stand auf GitHub (`main`) und zeigt das Ergebnis unter «Schliessen»: «Plugin aktuell 0.1.11», «Vorabversion 0.1.11» oder «Update auf 0.1.12 verfügbar». Die Prüfung läuft im Hintergrund und ändert nichts; die neue ZIP lässt sich wie oben beschrieben installieren.
 
 Ohne geöffnetes Calibre erneuert `python3 tools/token_refresh.py` fällige Konten; `--help` nennt die Optionen.

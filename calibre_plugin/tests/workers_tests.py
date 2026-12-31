@@ -3,13 +3,14 @@
 Der Worker wird mit einem Client-Doppel an der Netznaht ausgeführt; alles
 andere (Planung, Zustand, Signale, Bericht) ist Produktivcode.
 """
+import copy
 from unittest.mock import patch
 
 from .. import config
 from ..errors import TolinoApiError
 from ..planning import SyncJob
 from ..run_context import RunContext
-from ._support import (OTHER, UUID, PreferencesCase, break_settings,
+from ._support import (OTHER, UUID, CalibreDatabase, PreferencesCase,
                        execute_worker, real_qt_stub, ui_module_for)
 
 
@@ -93,6 +94,7 @@ class WorkerCase(PreferencesCase):
         config.save_account("A", {"refresh_token": "tok-A",
                                   "hardware_id": "hw"})
         self.ui = ui_module_for(self, qt_stub=real_qt_stub())
+        self.database = CalibreDatabase()
         self.context = RunContext.from_values(
             {"account_name": "A", "preferred_formats": ["EPUB"]},
             columns={"read": True, "progress": True})
@@ -103,6 +105,7 @@ class WorkerCase(PreferencesCase):
             worker.run()
 
     def run_worker(self, client, jobs=(), removals=(), **kwargs):
+        kwargs.setdefault("database", self.database)
         worker = self.ui.workers.SyncWorker(self.context, list(jobs),
                                             list(removals), **kwargs)
         emitted = execute_worker(worker, client, self.ui, "completed")
@@ -169,7 +172,7 @@ class UploadTests(WorkerCase):
         worker = self.ui.workers.SyncWorker(
             self.context,
             [self.job(1, UUID, "/gut.epub", "Gut", old_id="alt")],
-            [], metadata=metadata, state=state)
+            [], metadata=metadata, state=state, database=self.database)
         client = FakeClient(on_upload=worker.cancel)
         self.run_with(worker, client)
         self.assertEqual(["alt"], client.deleted)
@@ -183,9 +186,9 @@ class UploadTests(WorkerCase):
         worker = self.ui.workers.SyncWorker(
             self.context,
             [self.job(1, UUID, "/gut.epub", "Gut", old_id="alt")],
-            [], metadata=metadata, state=state)
+            [], metadata=metadata, state=state, database=self.database)
         client = FakeClient()
-        break_settings(self)
+        self.database.api.pref_fail = True
         emitted = execute_worker(worker, client, self.ui, "completed")
         self.assertEqual([], client.deleted)
         self.assertIn("failed", emitted)
@@ -205,16 +208,17 @@ class ReadingAndMetadataTests(WorkerCase):
 
     def test_a_cancelled_collection_phase_keeps_the_confirmed_series(self):
         state = {UUID: {"tolino_id": "d1"}, OTHER: {"tolino_id": "d2"}}
-        config.save_account("A", {"state": state})
+        config.save_book_state(self.database, "A", copy.deepcopy(state), {})
         worker = self.ui.workers.SyncWorker(
             self.context, [], [],
             state=state,
-            series_map={UUID: "Erste", OTHER: "Zweite"})
+            series_map={UUID: "Erste", OTHER: "Zweite"},
+            database=self.database)
         client = FakeClient(on_collection=worker.cancel)
         self.run_with(worker, client)
         # Nur die bestaetigte Zuordnung ist gesichert; die offene bleibt offen.
         self.assertEqual([("d1", "Erste")], client.collections)
-        stored = config.account_by_name("A")["state"]
+        stored = config.load_book_state(self.database, "A")
         self.assertEqual(["Erste"], stored[UUID]["collections"])
         self.assertEqual({"tolino_id": "d2"}, stored[OTHER])
 

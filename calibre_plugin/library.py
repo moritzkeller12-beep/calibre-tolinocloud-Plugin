@@ -1,4 +1,5 @@
 """Adapters for Calibre library and Qt APIs used by the plugin."""
+import copy
 import hashlib
 import re
 from collections.abc import Iterable
@@ -210,6 +211,49 @@ def update_progress_status(database, updates):
     werden vom Aufrufer gar nicht erst übergeben.
     """
     return _update_column(database, TOLINO_PROGRESS_COLUMN, updates, _progress_value, ('int', 'float'))
+
+
+# Buchzustand je Konto (Zuordnung und bestätigte Werte) liegt in der
+# Bibliothek selbst: so wandert er mit der Bibliothek und bleibt auf einem
+# anderen Computer erhalten.
+BOOK_STATES_PREF = "tolino_cloud_sync_book_states"
+
+
+def _library_pref_api(database):
+    api = getattr(database, "new_api", None)
+    return api if api is not None else database
+
+
+def read_book_states(database):
+    """Alle Buchzustände je Konto aus der Bibliothek lesen (tiefe Kopie)."""
+    api = _library_pref_api(database)
+    pref = getattr(api, "pref", None)
+    if not callable(pref):
+        raise RuntimeError(
+            "Diese Calibre-Version speichert keine Bibliotheks-Einstellungen.")
+    raw = pref(BOOK_STATES_PREF, None)
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(
+            "Der gespeicherte Sync-Stand in der Bibliothek ist ungültig.")
+    states = {}
+    for name, state in raw.items():
+        if not isinstance(name, str) or not name or not isinstance(state, dict):
+            raise ValueError(
+                "Der gespeicherte Sync-Stand in der Bibliothek ist ungültig.")
+        states[name] = copy.deepcopy(state)
+    return states
+
+
+def write_book_states(database, states):
+    """Alle Buchzustände je Konto in der Bibliothek speichern."""
+    api = _library_pref_api(database)
+    set_pref = getattr(api, "set_pref", None)
+    if not callable(set_pref):
+        return False
+    set_pref(BOOK_STATES_PREF, states)
+    return True
 
 
 def preferred_format(formats, preferred):

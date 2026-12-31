@@ -6,7 +6,7 @@ Kontospeicherung laufen im Produktivcode.
 
 from .. import config
 from ..run_context import RunContext
-from ._support import (UUID, PreferencesCase, break_settings,
+from ._support import (UUID, CalibreDatabase, PreferencesCase,
                        execute_worker, real_qt_stub, ui_module_for)
 BOOK = {"uuid": UUID, "title": "Der Schwarm", "authors": "Frank Schätzing",
         "isbn": "9780306406157", "formats": ["EPUB"], "ignored": False}
@@ -53,14 +53,16 @@ class PrepareCase(PreferencesCase):
     def setUp(self):
         super().setUp()
         self.ui = ui_module_for(self, qt_stub=real_qt_stub())
+        self.database = CalibreDatabase()
         self.context = RunContext.from_values(
             {"account_name": "A", "preferred_formats": ["EPUB"]},
             columns={"read": True, "progress": True})
 
-    def prepare(self, client, metadata=None, state=None):
+    def prepare(self, client, metadata=None, state=None, database=None):
         worker = self.ui.workers.PrepareWorker(
             self.context, {1: dict(BOOK)} if metadata is None else metadata,
-            {} if state is None else state)
+            {} if state is None else state,
+            database=self.database if database is None else database)
         return worker, execute_worker(worker, client, self.ui)
 
 
@@ -75,11 +77,13 @@ class ComparisonTests(PrepareCase):
         self.assertTrue(payload["read_status_known"])
         self.assertTrue(payload["progress_status_known"])
         self.assertEqual({}, state, "Der Aufrufer-Zustand bleibt unveraendert")
-        stored = config.account_by_name("A")["state"]
+        stored = config.load_book_state(self.database, "A")
         self.assertEqual("d1", stored[UUID]["tolino_id"])
         self.assertEqual(1, stored[UUID]["calibre_id"])
 
-        break_settings(self)
-        _worker, emitted = self.prepare(FakeClient([CLOUD]))
+        blocked = CalibreDatabase()
+        blocked.api.pref_fail = True
+        _worker, emitted = self.prepare(FakeClient([CLOUD]),
+                                        database=blocked)
         self.assertNotIn("ready", emitted)
         self.assertIn("gespeichert", str(emitted.get("failed")))

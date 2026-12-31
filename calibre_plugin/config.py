@@ -10,6 +10,7 @@ from calibre.utils.config import JSONConfig
 
 from .comparison import COPY_BOUND_FIELDS
 from .jwt import issued_at as _issued_at, lifetime_seconds as _lifetime
+from .library import read_book_states, write_book_states
 
 # Der alte Name bleibt: eine Umbenennung ohne Migration verliert Konten.
 PREFERENCE_NAMESPACE = "plugins/Tolino Cloud Sync Lite"
@@ -24,7 +25,6 @@ DEFAULT_ACCOUNT = {
     "refresh_rotated_at": 0,
     "access_token": "",
     "access_expires_at": 0,
-    "state": {},
 }
 # Eine Quelle fuer Schluessel und Reihenfolge: kein zweiter Driftpunkt.
 ACCOUNT_KEYS = tuple(key for key in DEFAULT_ACCOUNT if key != "name")
@@ -198,8 +198,11 @@ def _account(value, fallback_name=DEFAULT_ACCOUNT_NAME, copy_state=True):
     result = dict(DEFAULT_ACCOUNT)
     result.update({key: source[key] for key in ACCOUNT_KEYS if key in source})
     result["name"] = str(source.get("name") or fallback_name).strip() or fallback_name
-    state = load_state(source.get("state"))
-    result["state"] = copy.deepcopy(state) if copy_state else state
+    # Ältere Versionen speicherten den Buchzustand global. Er bleibt bis zur
+    # einmaligen Übernahme in die Bibliothek erhalten.
+    if "state" in source:
+        state = load_state(source.get("state"))
+        result["state"] = copy.deepcopy(state) if copy_state else state
     return result
 
 
@@ -309,6 +312,8 @@ def _write_account(name, values, *, active=_UNSET, preferred_formats=None,
         else:
             record = dict(records[index])
             record.update({key: values[key] for key in ACCOUNT_KEYS if key in values})
+            if 'state' in values:
+                record['state'] = values['state']
             records[index] = _account(record, name, copy_state='state' in values)
         changes = {"accounts": records}
         if active is not _UNSET:
@@ -397,26 +402,105 @@ def _merge_state(stored, base, state):
     return merged
 
 
-def save_state(account_name, state, base):
-    """Zustand eines Kontos sichern: nur Aenderungen gegenueber `base`.
+def _legacy_state(account_name):
+    """Alter Buchzustand aus den globalen Einstellungen (nur für den Umzug)."""
+    with _SETTINGS_LOCK:
+        if not _reload(): return {}
+        source = _account_record(account_name)
+        if source is None: return {}
+        return copy.deepcopy(load_state(source.get("state")))
 
-    `base` ist der Ausgangsstand des Aufrufers. Ein anderer Lauf kann
-    inzwischen andere Felder desselben Buchs geschrieben haben; gespeichert
-    werden deshalb nur geaenderte Felder. Ein hier entfernter Eintrag oder
-    ein entferntes Feld verschwindet auch dann, wenn `base` es noch nennt.
-    """
+
+def _forget_legacy_state(account_name):
+    """Den alten Buchzustand aus den globalen Einstellungen entfernen."""
     with settings_write_lock():
         if not _reload(): return False
-        source = _account_record(account_name)
-        if source is None: return False
-        stored = load_state(source.get("state"))
-        merged = _merge_state(stored, base, state)
-        if merged == stored:
-            # Nichts geaendert: kein vollstaendiger Schreibvorgang.
+        raw = PREFERENCES.get("accounts", None)
+        records = list(raw) if isinstance(raw, list) else []
+        named = list(_named_accounts(records))
+        changed = False
+        for index, (stored, source) in enumerate(named):
+            if stored != account_name or not isinstance(source, dict):
+                continue
+            if "state" not in source:
+                return True
+            record = dict(source)
+            record.pop("state", None)
+            records[index] = _account(record, account_name)
+            changed = True
+        if not changed: return True
+        PREFERENCES.update({"accounts": records})
+        return _commit()
+
+
+def load_book_state(database, account_name):
+    """Buchzustand eines Kontos aus der Calibre-Bibliothek laden.
+
+    Liegt dort noch kein Eintrag vor, wird ein alter Stand aus den globalen
+    Einstellungen einmalig in die Bibliothek kopiert und danach aus den
+    globalen Einstellungen entfernt.
+    """
+    name = str(account_name or "").strip()
+    if not name: return {}
+    states = read_book_states(database)
+    stored = states.get(name)
+    legacy = _legacy_state(name)
+    if stored:
+        if legacy:
+            _forget_legacy_state(name)
+        return stored
+    if not legacy:
+        return {}
+    if not save_book_state(database, name, legacy, {}):
+        raise OSError(
+            "Der bisherige Sync-Stand konnte nicht in die Calibre-Bibliothek "
+            "übernommen werden.")
+    _forget_legacy_state(name)
+    return copy.deepcopy(legacy)
+
+
+def save_book_state(database, account_name, state, base):
+    """Buchzustand eines Kontos in der Bibliothek sichern.
+
+    Nur Änderungen gegenüber ``base`` werden zusammengeführt; so bleiben
+    fremde Änderungen an anderen Feldern desselben Buchs stehen. Gibt
+    ``False`` zurück, wenn nicht geschrieben werden kann.
+    """
+    name = str(account_name or "").strip()
+    if not name or not isinstance(state, dict): return False
+    with _SETTINGS_LOCK:
+        if not _reload(): return False
+        exists = any(stored == name for stored, _source in _named_accounts(
+            PREFERENCES.get("accounts", None)))
+    if not exists: return False
+    try:
+        states = read_book_states(database)
+        stored = states.get(name)
+        current = stored if isinstance(stored, dict) else {}
+        merged = _merge_state(current, base if isinstance(base, dict) else {}, state)
+        if merged == current and (name in states or not merged):
+            # Nichts geändert: kein Schreibvorgang in die Bibliothek.
             return True
-        # Der Stand ist gelesen und zusammengefuehrt: nicht noch einmal
-        # einlesen, sonst schriebe der Merge auf einem anderen Stand.
-        return _write_account(account_name, {'state': merged}, create=False, allow_virtual_default=True, reload=False)
+        if merged:
+            states[name] = merged
+        else:
+            states.pop(name, None)
+        return write_book_states(database, states)
+    except Exception:
+        return False
+
+
+def forget_book_state(database, account_name):
+    """Buchzustand eines entfernten Kontos aus der Bibliothek löschen."""
+    name = str(account_name or "").strip()
+    if not name: return False
+    try:
+        states = read_book_states(database)
+        if name not in states: return True
+        states.pop(name, None)
+        return write_book_states(database, states)
+    except Exception:
+        return False
 
 
 def _account_record(name):
@@ -442,7 +526,11 @@ def account_by_name(name):
     with _SETTINGS_LOCK:
         _reload()
         source = _account_record(name)
-    return _account(dict(source, name=name), name) if source is not None else {}
+    if source is None: return {}
+    account = _account(dict(source, name=name), name)
+    # Der alte globale Buchzustand wird nur noch für den Umzug gelesen.
+    account.pop("state", None)
+    return account
 
 
 def _update_account(name, values, allow_virtual_default=True):

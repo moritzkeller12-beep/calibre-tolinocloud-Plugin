@@ -8,9 +8,10 @@ from .ui_common import (CANCEL_MESSAGE, COMPARE_BUTTON_TEXT, COMPARE_BUTTON_TIP,
                         _stop_thread, gui_guard, start_call, start_worker)
 from calibre.gui2 import error_dialog, info_dialog
 from .token_vault import TOKEN_VAULT
-from .config import (PREFERRED_FORMATS, account_by_name, account_summary,
-                     load_state, remove_account as remove_saved_account,
-                     save_account, save_credentials, save_state,
+from .config import (PREFERRED_FORMATS, account_summary,
+                     forget_book_state, load_book_state,
+                     remove_account as remove_saved_account,
+                     save_account, save_book_state, save_credentials,
                      set_active_account, settings)
 from .comparison import remember_ignored_conflict, remember_manual_pair
 from .identifiers import valid_book_uuid
@@ -36,8 +37,8 @@ from .ui_workers import LocalMetadataWorker, PrepareWorker, SyncWorker
 NEEDS_LOGIN_STATUS = "Anmeldung abgelehnt – bitte neu anmelden."
 
 
-def _state_save_callback(context, state, remember):
-    """Entscheidung sofort im Konto-State sichern; bei Fehler zurückrollen."""
+def _state_save_callback(database, context, state, remember):
+    """Entscheidung sofort im Bibliotheks-Zustand sichern; bei Fehler zurückrollen."""
     def apply(book_uuid, book_id, tolino_id):
         key = valid_book_uuid(book_uuid)
         if not key or not context.account_name:
@@ -49,7 +50,7 @@ def _state_save_callback(context, state, remember):
         base.pop(key, None)
         if not remember(state, key, book_id, tolino_id):
             return False
-        if save_state(context.account_name, state, base):
+        if save_book_state(database, context.account_name, state, base):
             return True
         state.clear()
         state.update(rollback)
@@ -220,6 +221,14 @@ class SyncDashboard(DashboardParts, QDialog):
         if not remove_saved_account(name):
             self._save_failed("Konto nicht entfernt")
             return
+        database = getattr(getattr(self, "gui", None), "current_db", None)
+        if database is not None and not forget_book_state(database, name):
+            log_warning('Sync-Stand des Kontos konnte nicht aus der Bibliothek gelöscht werden.')
+            report(self, 'fehler', 'Sync-Stand nicht gelöscht',
+                   'Das Konto wurde entfernt, der Sync-Stand in dieser '
+                   'Bibliothek aber nicht gelöscht. Bitte den Sync-Stand '
+                   'prüfen und das Konto bei Bedarf erneut entfernen.',
+                   'Konto entfernen')
         # `remove_account` wählt das erste verbliebene Konto. Wer nur ein
         # gerade angelegtes Konto verwirft, will aber in seinem bisherigen
         # Konto bleiben -- nicht in einem fremden, abgemeldeten.
@@ -614,8 +623,15 @@ class SyncDashboard(DashboardParts, QDialog):
             return
         database = self.gui.current_db
         context = RunContext.from_values(values, column_state(database), library_scope=library_scope(database))
-        account = account_by_name(context.account_name) or {}
-        state = load_state(account.get("state"))
+        try:
+            state = load_book_state(database, context.account_name)
+        except Exception as exc:
+            log_warning('Sync-Stand konnte nicht aus der Bibliothek geladen werden: %s' % sanitize_error(exc))
+            report(self, 'fehler', 'Sync-Stand nicht lesbar',
+                   'Der gespeicherte Sync-Stand konnte nicht aus der Bibliothek '
+                   'geladen werden: %s' % sanitize_error(exc),
+                   'Bibliothek')
+            return
         self._start_local_snapshot(database, context, state)
 
     def _begin_progress(self, status, label):
@@ -682,7 +698,8 @@ class SyncDashboard(DashboardParts, QDialog):
 
     def _start_prepare_worker(self, context, metadata, state):
         self._begin_progress("Vergleich läuft …", "Verbinde mit tolino …")
-        worker = PrepareWorker(context, metadata, state)
+        worker = PrepareWorker(context, metadata, state,
+                               database=self.gui.current_db)
         worker.progress.connect(lambda text: self._set_progress_text(self.progress_label, text))
         worker.ready.connect(self._prepare_ready)
         worker.failed.connect(self._prepare_failed)
@@ -757,10 +774,12 @@ class SyncDashboard(DashboardParts, QDialog):
                    message + ' Es wurde nichts geändert.', 'Vorbereitung')
 
     def _pair_callback(self, context, state):
-        return _state_save_callback(context, state, remember_manual_pair)
+        return _state_save_callback(
+            self.gui.current_db, context, state, remember_manual_pair)
 
     def _ignore_callback(self, context, state):
-        return _state_save_callback(context, state, remember_ignored_conflict)
+        return _state_save_callback(
+            self.gui.current_db, context, state, remember_ignored_conflict)
 
     def _confirm_comparison(self, comparison, client_factory, automatic,
                             on_pair=None, on_ignore=None):
@@ -827,7 +846,7 @@ class SyncDashboard(DashboardParts, QDialog):
                             read_changes=preparation.get("read_changes"),
                             titles=preparation.get("titles"),
                             metadata=preparation.get("metadata", {}),
-                            state=state)
+                            state=state, database=self.gui.current_db)
         worker.progress.connect(self.progress_changed)
         worker.completed.connect(self.sync_completed)
         worker.failed.connect(self.sync_failed)

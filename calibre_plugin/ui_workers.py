@@ -6,7 +6,8 @@ from functools import partial
 from qt.core import QObject, pyqtSignal
 from .ui_common import CANCEL_MESSAGE, OP_FAILED, OP_NOT_STARTED, OP_SKIPPED, OP_SUCCEEDED, OUTCOME_BY_KIND, OUTCOME_ZERO
 from .token_vault import TOKEN_VAULT
-from .config import (account_by_name, account_secrets, load_state, save_state)
+from .config import (account_by_name, account_secrets, load_state,
+                     save_book_state)
 from .errors import SETTINGS_WRITE_DETAIL
 from .planning import (local_metadata, metadata_update_fields,
                        plan_collection_updates, remember_collection)
@@ -34,7 +35,7 @@ class SyncWorker(_CancellableWorker):
 
     def __init__(self, context, jobs, removals, meta_updates=None,
                  series_map=None, read_changes=None, titles=None,
-                 metadata=None, state=None):
+                 metadata=None, state=None, database=None):
         _CancellableWorker.__init__(self)
         # Alle Schreibvorgänge gehören zum Startkonto dieses Laufs.
         self.context = context
@@ -58,7 +59,9 @@ class SyncWorker(_CancellableWorker):
             if isinstance(item, dict) and item.get("uuid")
         }
         # Der Worker ändert eine private Zustandskopie; `_state_base` ist der
-        # Ausgangsstand, gegen den nur Änderungen gespeichert werden.
+        # Ausgangsstand, gegen den nur Änderungen gespeichert werden. Der
+        # Zustand liegt in der Bibliothek des Laufs (`database`).
+        self.database = database
         snapshot = state if isinstance(state, dict) else {}
         self.state = copy.deepcopy(snapshot)
         self._state_base = copy.deepcopy(snapshot)
@@ -146,7 +149,8 @@ class SyncWorker(_CancellableWorker):
     def _persist_state(self):
         if not self.account_name: return
         try:
-            stored = save_state(self.account_name, self.state, self._state_base)
+            stored = save_book_state(self.database, self.account_name,
+                                     self.state, self._state_base)
             detail = ""
         except Exception as exc:
             stored, detail = (False, sanitize_error(exc, account_secrets(self.account_name)))
@@ -525,11 +529,13 @@ class PrepareWorker(_CancellableWorker):
     failed = pyqtSignal(str)
     progress = pyqtSignal(str)
 
-    def __init__(self, context, metadata, state=None, lock_timeout=5):
+    def __init__(self, context, metadata, state=None, lock_timeout=5,
+                 database=None):
         _CancellableWorker.__init__(self)
         self.context, self.metadata = context, metadata
+        self.database = database
         # Ausgangszustand des Kontos; der Worker kopiert ihn vor dem
-        # Vergleich, damit nichts Unbestaetigtes in den Einstellungen landet.
+        # Vergleich, damit nichts Unbestaetigtes in der Bibliothek landet.
         self.state, self.lock_timeout = state, lock_timeout
         self.account_name = self.context.account_name
 
@@ -611,7 +617,8 @@ class PrepareWorker(_CancellableWorker):
                 # EINEM Schreibvorgang sichern. Ein entferntes Konto bleibt
                 # Sonderfall; ein Schreibfehler gilt nicht als «bereit».
                 try:
-                    stored = save_state(self.account_name, state, original_state)
+                    stored = save_book_state(self.database, self.account_name,
+                                             state, original_state)
                 except Exception:
                     stored = False
                 if not stored and account_by_name(self.account_name):

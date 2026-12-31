@@ -99,13 +99,16 @@ class PersistTests(OrchestrationCase):
 class PairingSaveTests(OrchestrationCase):
 
     def test_a_manual_pair_is_saved_and_rolled_back_on_error(self):
+        database = CalibreDatabase()
         dashboard = dashboard_stub()
+        dashboard.gui = types.SimpleNamespace(current_db=database)
         context = RunContext.from_values({"account_name": "A"})
         state = {UUID: {"tolino_id": "alt", "calibre_id": 1,
                         "reading": {"read": True}}}
+        config.save_book_state(database, "A", state, {})
         pair = self.method("_pair_callback")(dashboard)(context, state)
         self.assertTrue(pair(UUID, 7, "d1"))
-        stored = config.account_by_name("A")["state"][UUID]
+        stored = config.load_book_state(database, "A")[UUID]
         self.assertEqual(("d1", 7, True),
                          (stored["tolino_id"], stored["calibre_id"],
                           stored["manual_pair"]))
@@ -113,7 +116,8 @@ class PairingSaveTests(OrchestrationCase):
 
         state = {UUID: {"tolino_id": "d1", "calibre_id": 7,
                         "manual_pair": True}}
-        with patch.object(self.ui.dashboard, "save_state", return_value=False):
+        with patch.object(self.ui.dashboard, "save_book_state",
+                          return_value=False):
             pair = self.method("_pair_callback")(dashboard)(context, state)
             self.assertFalse(pair(UUID, 7, "d2"))
         self.assertEqual({"tolino_id": "d1", "calibre_id": 7,
@@ -123,18 +127,21 @@ class PairingSaveTests(OrchestrationCase):
 class IgnoreConflictSaveTests(OrchestrationCase):
 
     def test_an_ignored_conflict_is_saved_and_rolled_back_on_error(self):
+        database = CalibreDatabase()
         dashboard = dashboard_stub()
+        dashboard.gui = types.SimpleNamespace(current_db=database)
         context = RunContext.from_values({"account_name": "A"})
         state = {UUID: {"tolino_id": "d1", "calibre_id": 1}}
         ignore = self.method("_ignore_callback")(dashboard)(context, state)
         self.assertTrue(ignore(UUID, 7, "d1"))
-        stored = config.account_by_name("A")["state"][UUID]
+        stored = config.load_book_state(database, "A")[UUID]
         self.assertEqual(("d1", 7, True),
                          (stored["tolino_id"], stored["calibre_id"],
                           stored["conflict_ignored"]))
 
         state = {UUID: {"tolino_id": "d1", "calibre_id": 7}}
-        with patch.object(self.ui.dashboard, "save_state", return_value=False):
+        with patch.object(self.ui.dashboard, "save_book_state",
+                          return_value=False):
             ignore = self.method("_ignore_callback")(dashboard)(context, state)
             self.assertFalse(ignore(UUID, 7, "d1"))
         self.assertEqual({"tolino_id": "d1", "calibre_id": 7}, state[UUID])
@@ -152,12 +159,12 @@ class MirrorTests(OrchestrationCase):
     def test_reading_reaches_the_columns_from_the_state(self):
         # Nur die Lesespalte: der Fortschritt bleibt aussen vor, und ein
         # zweiter Aufruf schreibt nichts.
-        config.save_account("A", {"refresh_token": "tok-A", "state": {
-            UUID: {"tolino_id": "d1", "reading": {
-                "read": True, "progress": {"percent": 42}}}}})
         database = CalibreDatabase({TOLINO_READ_COLUMN: {"datatype": "bool"}},
                                    books=[1])
         database.api.values[("uuid", 1)] = UUID
+        config.save_book_state(database, "A", {
+            UUID: {"tolino_id": "d1", "reading": {
+                "read": True, "progress": {"percent": 42}}}}, {})
         dashboard = self.dashboard(self.worker(), database)
         self.assertEqual(1, self.ui.sync_results.mirror_account_reading(
             dashboard, "A"))
@@ -167,10 +174,10 @@ class MirrorTests(OrchestrationCase):
         self.assertEqual(1, len(database.api.writes))
 
         # Alle Lesespalten: Lesestatus und Fortschritt kommen zusammen an.
-        config.save_account("B", {"refresh_token": "tok-B", "state": {
-            UUID: {"tolino_id": "d2", "reading": {
-                "read": True, "progress": {"percent": 42}}}}})
         database = self.all_columns_database()
+        config.save_book_state(database, "B", {
+            UUID: {"tolino_id": "d2", "reading": {
+                "read": True, "progress": {"percent": 42}}}}, {})
         dashboard = self.dashboard(self.worker("B"), database, account="B")
         self.ui.sync_results.mirror_account_reading(dashboard, "B")
         self.assertIs(True, database.api.values[(TOLINO_READ_COLUMN, 1)])
@@ -178,12 +185,12 @@ class MirrorTests(OrchestrationCase):
                          database.api.values[(TOLINO_PROGRESS_COLUMN, 1)])
 
     def test_removed_id_column_is_never_written(self):
-        config.save_account("A", {"refresh_token": "tok-A", "state": {
-            UUID: {"tolino_id": "d1", "reading": {
-                "read": True, "progress": {"percent": 42}}}}})
         database = CalibreDatabase(
             {"#tolino_id": {"datatype": "text"}}, books=[1])
         database.api.values[("uuid", 1)] = UUID
+        config.save_book_state(database, "A", {
+            UUID: {"tolino_id": "d1", "reading": {
+                "read": True, "progress": {"percent": 42}}}}, {})
         dashboard = self.dashboard(self.worker(), database)
         self.assertEqual(0, self.ui.sync_results.mirror_account_reading(
             dashboard, "A"))
